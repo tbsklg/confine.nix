@@ -130,7 +130,7 @@ fn changes(arena: std.mem.Allocator, old_lock: []const u8, new_lock: []const u8)
     while (inputs.next()) |input| {
         const node = switch (input.value_ptr.*) {
             .string => |node| node,
-            else => continue, // follows another input
+            else => continue,
         };
         const new_rev = rev(new, node) orelse continue;
         const old_rev = rev(old, node) orelse "none";
@@ -154,7 +154,6 @@ fn rev(lock: std.json.Value, node: []const u8) ?[]const u8 {
     return if (value == .string) value.string else null;
 }
 
-/// A flake reference to exactly the locked revision, for inputs fetched from GitHub.
 fn ref(arena: std.mem.Allocator, lock: std.json.Value, node: []const u8) !?[]const u8 {
     const entry = lock.object.get("nodes").?.object.get(node) orelse return null;
     const locked = (entry.object.get("locked") orelse return null).object;
@@ -167,7 +166,6 @@ fn ref(arena: std.mem.Allocator, lock: std.json.Value, node: []const u8) !?[]con
     return try std.fmt.allocPrint(arena, "github:{s}/{s}/{s}", .{ owner.string, repo.string, commit.string });
 }
 
-/// Prints each change as versions where both sides have `lib.version`, else as revisions.
 fn printChanges(arena: std.mem.Allocator, io: std.Io, changed: []const Change) void {
     for (changed) |change| {
         const old = version(arena, io, change.old_ref);

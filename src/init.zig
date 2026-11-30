@@ -3,8 +3,6 @@ const template = @import("template");
 
 pub const default_name = "dev";
 
-/// Creates `~/.confine/envs/<name>` from the template, builds its schema and adds it to the Nix profile.
-/// Refuses an env that exists; removes what it created if a step fails, so it can be run again.
 pub fn run(arena: std.mem.Allocator, io: std.Io, environ: *std.process.Environ.Map, name: []const u8) !void {
     if (!validName(name)) fail("'{s}' is not an env name: use a-z, 0-9 and -", .{name});
     const home = environ.get("HOME") orelse return error.NoHome;
@@ -49,7 +47,6 @@ pub fn nix(io: std.Io, dir: std.Io.Dir, argv: []const []const u8) !void {
     if (term != .exited or term.exited != 0) return error.NixFailed;
 }
 
-/// Nix renamed `profile install` to `profile add`; the old name warns on new Nix and the new one fails on old Nix.
 pub fn profileAdd(io: std.Io) []const u8 {
     var child = std.process.spawn(io, .{ .argv = &.{ "nix", "profile", "add", "--help" }, .stdin = .ignore, .stdout = .ignore, .stderr = .ignore }) catch return "install";
     const term = child.wait(io) catch return "install";
@@ -75,7 +72,6 @@ fn configFor(arena: std.mem.Allocator, name: []const u8) ![]const u8 {
     return std.mem.replaceOwned(u8, arena, template.config, line, try std.fmt.allocPrint(arena, "name = \"{s}\"", .{name}));
 }
 
-/// The name becomes a directory and the launcher `confine-<name>`.
 pub fn validName(name: []const u8) bool {
     if (name.len == 0 or name[0] == '-') return false;
     for (name) |c| switch (c) {
