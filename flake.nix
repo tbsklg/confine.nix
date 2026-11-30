@@ -16,6 +16,7 @@
         inherit (lib) mkSandboxEnv;
         inherit (config) fromConfig schemaFor;
         mkGateway = import ./nix/gateway.nix;
+        version = builtins.head (builtins.match ".*\n[[:space:]]*\.version = \"([^\"]+)\".*" (builtins.readFile ./build.zig.zon));
       };
 
       templates.default = {

@@ -15,7 +15,7 @@ This reduces what the program can reach, but it is not a complete isolation boun
 You need [Nix](https://nixos.org/download) with flakes.
 
 ```sh
-nix profile add github:tbsklg/confine.nix    # older Nix: nix profile install
+nix profile add github:tbsklg/confine.nix/stable    # older Nix: nix profile install
 confine init
 ```
 

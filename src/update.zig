@@ -28,8 +28,27 @@ pub fn run(arena: std.mem.Allocator, io: std.Io, environ: *std.process.Environ.M
     init.nix(io, dir, &.{ "nix", "build", ".#schema", "-o", "confine.schema.json" }) catch fail("updated confine-{s}, but its schema failed to build", .{name});
 
     std.debug.print("confine: updated confine-{s}\n", .{name});
-    for (changed) |change| std.debug.print("  {s:<8} {s} → {s}\n", .{ change.input, change.old, change.new });
+    printChanges(arena, io, changed);
     std.debug.print("Release notes: {s}\n", .{release_notes});
+}
+
+pub fn check(arena: std.mem.Allocator, io: std.Io, environ: *std.process.Environ.Map, name: []const u8) !void {
+    var dir = try openEnv(arena, io, environ, name);
+    defer dir.close(io);
+
+    const tmp = try std.fs.path.join(arena, &.{ environ.get("TMPDIR") orelse "/tmp", try std.fmt.allocPrint(arena, "confine-{s}.lock", .{name}) });
+    defer std.Io.Dir.deleteFileAbsolute(io, tmp) catch {};
+    init.nix(io, dir, &.{ "nix", "flake", "update", "--output-lock-file", tmp }) catch |err| report(name, err);
+
+    const old = try dir.readFileAlloc(io, "flake.lock", arena, .unlimited);
+    const new = try std.Io.Dir.cwd().readFileAlloc(io, tmp, arena, .unlimited);
+    const changed = try changes(arena, old, new);
+    if (changed.len == 0) {
+        std.debug.print("confine: confine-{s} is up to date\n", .{name});
+        return;
+    }
+    std.debug.print("confine: newer for confine-{s}; run `confine update {s}`\n", .{ name, name });
+    printChanges(arena, io, changed);
 }
 
 pub fn apply(arena: std.mem.Allocator, io: std.Io, environ: *std.process.Environ.Map, name: []const u8) !void {
@@ -101,7 +120,7 @@ fn report(name: []const u8, err: anyerror) noreturn {
     }
 }
 
-const Change = struct { input: []const u8, old: []const u8, new: []const u8 };
+const Change = struct { input: []const u8, old: []const u8, new: []const u8, old_ref: ?[]const u8 = null, new_ref: ?[]const u8 = null };
 
 fn changes(arena: std.mem.Allocator, old_lock: []const u8, new_lock: []const u8) ![]const Change {
     const old = try std.json.parseFromSliceLeaky(std.json.Value, arena, old_lock, .{});
@@ -116,7 +135,7 @@ fn changes(arena: std.mem.Allocator, old_lock: []const u8, new_lock: []const u8)
         const new_rev = rev(new, node) orelse continue;
         const old_rev = rev(old, node) orelse "none";
         if (std.mem.eql(u8, old_rev, new_rev)) continue;
-        try list.append(arena, .{ .input = input.key_ptr.*, .old = short(old_rev), .new = short(new_rev) });
+        try list.append(arena, .{ .input = input.key_ptr.*, .old = short(old_rev), .new = short(new_rev), .old_ref = try ref(arena, old, node), .new_ref = try ref(arena, new, node) });
     }
     return list.items;
 }
@@ -135,6 +154,39 @@ fn rev(lock: std.json.Value, node: []const u8) ?[]const u8 {
     return if (value == .string) value.string else null;
 }
 
+/// A flake reference to exactly the locked revision, for inputs fetched from GitHub.
+fn ref(arena: std.mem.Allocator, lock: std.json.Value, node: []const u8) !?[]const u8 {
+    const entry = lock.object.get("nodes").?.object.get(node) orelse return null;
+    const locked = (entry.object.get("locked") orelse return null).object;
+    const kind = locked.get("type") orelse return null;
+    if (kind != .string or !std.mem.eql(u8, kind.string, "github")) return null;
+    const owner = locked.get("owner") orelse return null;
+    const repo = locked.get("repo") orelse return null;
+    const commit = locked.get("rev") orelse return null;
+    if (owner != .string or repo != .string or commit != .string) return null;
+    return try std.fmt.allocPrint(arena, "github:{s}/{s}/{s}", .{ owner.string, repo.string, commit.string });
+}
+
+/// Prints each change as versions where both sides have `lib.version`, else as revisions.
+fn printChanges(arena: std.mem.Allocator, io: std.Io, changed: []const Change) void {
+    for (changed) |change| {
+        const old = version(arena, io, change.old_ref);
+        const new = version(arena, io, change.new_ref);
+        if (old != null and new != null and !std.mem.eql(u8, old.?, new.?)) {
+            std.debug.print("  {s:<8} {s} → {s}\n", .{ change.input, old.?, new.? });
+        } else {
+            std.debug.print("  {s:<8} {s} → {s}\n", .{ change.input, change.old, change.new });
+        }
+    }
+}
+
+fn version(arena: std.mem.Allocator, io: std.Io, flake: ?[]const u8) ?[]const u8 {
+    const attr = std.fmt.allocPrint(arena, "{s}#lib.version", .{flake orelse return null}) catch return null;
+    const result = std.process.run(arena, io, .{ .argv = &.{ "nix", "eval", "--raw", attr } }) catch return null;
+    if (result.term != .exited or result.term.exited != 0) return null;
+    return result.stdout;
+}
+
 fn short(full: []const u8) []const u8 {
     return full[0..@min(full.len, 7)];
 }
@@ -142,7 +194,7 @@ fn short(full: []const u8) []const u8 {
 fn lockWith(comptime confine_rev: []const u8, comptime ports_rev: []const u8) []const u8 {
     return
     \\{"nodes":{
-    \\ "confine":{"locked":{"rev":"
+    \\ "confine":{"locked":{"type":"github","owner":"tbsklg","repo":"confine.nix","rev":"
     ++ confine_rev ++
         \\"}},
         \\ "ports":{"inputs":{"confine":["confine"]},"locked":{"rev":"
@@ -189,4 +241,14 @@ test "finds the store path of an installed env" {
 
     try std.testing.expectEqualStrings("/nix/store/ap08z9l-dev", (try parseInstalled(arena_state.allocator(), json, "dev")).?);
     try std.testing.expectEqual(null, try parseInstalled(arena_state.allocator(), json, "work"));
+}
+
+test "refers to a GitHub input by its exact revision" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+
+    const changed = try changes(arena_state.allocator(), lockWith("c25035d4f160", "aa4b1fd23d0f"), lockWith("a994890aaaaa", "aa4b1fd23d0f"));
+
+    try std.testing.expectEqualStrings("github:tbsklg/confine.nix/c25035d4f160", changed[0].old_ref.?);
+    try std.testing.expectEqualStrings("github:tbsklg/confine.nix/a994890aaaaa", changed[0].new_ref.?);
 }

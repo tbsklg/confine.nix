@@ -44,7 +44,7 @@ mkdir -p ~/.config/nix && echo "experimental-features = nix-command flakes" >> ~
 Install confine, then create the env:
 
 ```sh
-nix profile add github:tbsklg/confine.nix    # older Nix: nix profile install
+nix profile add github:tbsklg/confine.nix/stable    # older Nix: nix profile install
 confine init
 ```
 
@@ -133,6 +133,7 @@ allowRead = ["~/notes"]
 ```sh
 confine apply [name]     # after editing confine.toml; until then the installed env runs unchanged
 confine update [name]    # newer confine and ports; see the release notes it links
+confine update --check   # what's newer, changes nothing; put it in cron to be reminded
 ```
 
 `update` refuses while `confine.toml` has changes that aren't applied, so a policy change never comes in with an update.

@@ -5,8 +5,13 @@ pub const Command = union(enum) {
     config: []const u8,
     secret: []const u8,
     init: []const u8,
-    update: []const u8,
+    update: Update,
     apply: []const u8,
+};
+
+pub const Update = struct {
+    name: []const u8,
+    check: bool = false,
 };
 
 pub const Launch = struct {
@@ -26,8 +31,17 @@ pub fn parseArgs(args: []const [:0]const u8) !Command {
         return .{ .init = if (args.len == 3) args[2] else @import("init.zig").default_name };
     }
     if (std.mem.eql(u8, args[1], "update")) {
-        if (args.len > 3) return error.TooManyArgs;
-        return .{ .update = if (args.len == 3) args[2] else @import("init.zig").default_name };
+        var update: Update = .{ .name = @import("init.zig").default_name };
+        var named = false;
+        for (args[2..]) |arg| {
+            if (std.mem.eql(u8, arg, "--check") and !update.check) {
+                update.check = true;
+            } else if (!named and arg.len > 0 and arg[0] != '-') {
+                update.name = arg;
+                named = true;
+            } else return error.TooManyArgs;
+        }
+        return .{ .update = update };
     }
     if (std.mem.eql(u8, args[1], "apply")) {
         if (args.len > 3) return error.TooManyArgs;
@@ -49,6 +63,7 @@ pub const usage =
     \\usage: confine init [name]            create ~/.confine/envs/<name> and install confine-<name>
     \\       confine apply [name]           install the env as its confine.toml says now
     \\       confine update [name]          pull newer confine and ports into the env and upgrade it
+    \\       confine update --check [name]  list what's newer, change nothing
     \\                                   name defaults to dev
     \\       confine --env <drv> [args...]
     \\       confine config --env <drv>    show the manifest and the methods the agent sees
@@ -83,7 +98,21 @@ test "returns error when init has more than a name" {
 test "returns update with dev as the default name" {
     const args = [_][:0]const u8{ "confine", "update" };
 
-    try std.testing.expectEqualStrings("dev", (try parseArgs(&args)).update);
+    try std.testing.expectEqualStrings("dev", (try parseArgs(&args)).update.name);
+}
+
+test "returns update --check with its name" {
+    const args = [_][:0]const u8{ "confine", "update", "--check", "work" };
+
+    const update = (try parseArgs(&args)).update;
+    try std.testing.expect(update.check);
+    try std.testing.expectEqualStrings("work", update.name);
+}
+
+test "returns error for an unknown update flag" {
+    const args = [_][:0]const u8{ "confine", "update", "--force" };
+
+    try std.testing.expectError(error.TooManyArgs, parseArgs(&args));
 }
 
 test "returns error when --env is missing" {

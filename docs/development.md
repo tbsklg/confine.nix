@@ -21,3 +21,5 @@ Use `path:`, not a plain path: a plain path is read as a git repo and leaves out
 A change ships with its docs, in the same commit: the reference page of what it changes, and an entry in the next version's [release notes](release-notes/README.md), under Deprecations if users have to act. A change that is a decision also gets an [ADR](adr/README.md). Reference pages keep the same sections, in this order: synopsis, description, environment, files, exit status, examples, see also, caveats; leave out what doesn't apply.
 
 `docs/options.md` is generated with `nix build .#options-doc`. The launch sequence is in [runtime-flow.puml](runtime-flow.puml). Planned work is in [TODO.md](https://github.com/tbsklg/confine.nix/blob/main/TODO.md).
+
+To release: set the version in `build.zig.zon`, date its release notes, then `git tag <version> && git push origin <version> <version>:refs/heads/stable`. Envs and installs follow `stable`, so they see only releases.
