@@ -138,6 +138,8 @@ confine update --check   # what's newer, changes nothing; put it in cron to be r
 
 `update` refuses while `confine.toml` has changes that aren't applied, so a policy change never comes in with an update.
 
+To follow unreleased changes, use `github:tbsklg/confine.nix` instead of `github:tbsklg/confine.nix/stable` in the env's `flake.nix`, then `confine apply`; and when installing confine.
+
 `nix run ~/.confine/envs/dev` builds and runs the env as it is right now, without installing. Use it only to try out a change.
 
 ## One env per project
