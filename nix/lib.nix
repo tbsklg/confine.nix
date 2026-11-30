@@ -50,6 +50,7 @@ let
           resolvedAdapters;
         gateway = if gateway == null then null else { inherit (gateway) name argv; env = gateway.env or { }; secrets = gateway.secrets or { }; files = gateway.files or { }; };
         inherit (cfg) filesystem;
+        network.allow = lib.unique (preset.hosts ++ cfg.network.allow);
         inherit shell;
       };
 

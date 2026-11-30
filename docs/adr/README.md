@@ -18,8 +18,9 @@ Why confine works the way it does, one decision per record. A record is never re
 14. [The sandbox is built outside what it confines](0014-the-sandbox-is-built-outside-what-it-confines.md)
 15. [One command per env](0015-one-command-per-env.md)
 16. [A preset is rules, not a launcher](0016-a-preset-is-rules-not-a-launcher.md)
-17. [The proxy only logs](0017-the-proxy-only-logs.md)
+17. [The proxy only logs](0017-the-proxy-only-logs.md), superseded by 22
 18. [The installer requires Nix and doesn't install it](0018-the-installer-requires-nix.md)
 19. [Release notes and ADRs instead of a changelog](0019-release-notes-and-adrs.md)
 20. [Update and apply are separate commands](0020-update-and-apply-are-separate.md)
 21. [Man pages are built from the Markdown reference](0021-man-pages-from-markdown.md)
+22. [The proxy allows only listed hosts](0022-the-proxy-allows-only-listed-hosts.md)

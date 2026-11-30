@@ -75,6 +75,11 @@ let
         additionalProperties = false;
         properties = lib.mapAttrs (_: option: strings option.description) (lib.removeAttrs options.filesystem [ "_type" ]);
       };
+      network = {
+        type = "object";
+        additionalProperties = false;
+        properties.allow = strings options.network.allow.description // { items = { type = "string"; pattern = "^\\.?[a-z0-9-]+(\\.[a-z0-9-]+)*$"; }; };
+      };
     };
   };
 in

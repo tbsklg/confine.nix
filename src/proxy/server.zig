@@ -13,7 +13,7 @@ const log = std.log.scoped(.proxy);
 
 const accept_retry_delay: std.Io.Duration = .fromMilliseconds(100);
 
-pub fn serve(io: std.Io, server: *std.Io.net.Server) !void {
+pub fn serve(io: std.Io, server: *std.Io.net.Server, allow: []const []const u8) !void {
     var tunnels: std.Io.Group = .init;
     defer tunnels.cancel(io);
 
@@ -26,7 +26,7 @@ pub fn serve(io: std.Io, server: *std.Io.net.Server) !void {
                 continue;
             },
         };
-        tunnels.concurrent(io, tunnel, .{ io, conn }) catch |err| {
+        tunnels.concurrent(io, tunnel, .{ io, conn, allow }) catch |err| {
             log.warn("{t}", .{err});
             conn.close(io);
         };
@@ -36,7 +36,7 @@ pub fn serve(io: std.Io, server: *std.Io.net.Server) !void {
 const max_head_len = 8 * 1024;
 const head_timeout: std.Io.Duration = .fromSeconds(10);
 
-fn tunnel(io: std.Io, conn: std.Io.net.Stream) void {
+fn tunnel(io: std.Io, conn: std.Io.net.Stream, allow: []const []const u8) void {
     defer conn.close(io);
     const started = std.Io.Clock.awake.now(io);
 
@@ -74,6 +74,12 @@ fn tunnel(io: std.Io, conn: std.Io.net.Stream) void {
     var host_buf: [max_host_len]u8 = undefined;
     const target: Target = .{ .host = host_buf[0..parsed.host.len], .port = parsed.port };
     @memcpy(host_buf[0..parsed.host.len], parsed.host);
+
+    if (!allows(allow, target)) {
+        reply(&writer.interface, .forbidden);
+        log.info("CONNECT {s}:{d} 403 not in [network] allow, {d}ms", .{ target.host, target.port, elapsed(io, started) });
+        return;
+    }
 
     const upstream = dial(io, target) catch |err| {
         reply(&writer.interface, .bad_gateway);
@@ -142,6 +148,47 @@ pub const Target = struct {
     host: []const u8,
     port: u16,
 };
+
+pub const allowed_port = 443;
+
+pub fn allows(allow: []const []const u8, target: Target) bool {
+    if (target.port != allowed_port) return false;
+    for (allow) |entry| {
+        if (matches(entry, target.host)) return true;
+    }
+    return false;
+}
+
+fn matches(entry: []const u8, host: []const u8) bool {
+    if (entry.len > 1 and entry[0] == '.') {
+        if (std.ascii.eqlIgnoreCase(host, entry[1..])) return true;
+        return host.len > entry.len and std.ascii.endsWithIgnoreCase(host, entry);
+    }
+    return std.ascii.eqlIgnoreCase(host, entry);
+}
+
+test "allows a listed host on port 443" {
+    const allow = [_][]const u8{"api.anthropic.com"};
+    try std.testing.expect(allows(&allow, .{ .host = "api.anthropic.com", .port = 443 }));
+    try std.testing.expect(allows(&allow, .{ .host = "API.Anthropic.com", .port = 443 }));
+}
+
+test "refuses a host that isn't listed, or another port" {
+    const allow = [_][]const u8{"api.anthropic.com"};
+    try std.testing.expect(!allows(&allow, .{ .host = "anthropic.com", .port = 443 }));
+    try std.testing.expect(!allows(&allow, .{ .host = "x.api.anthropic.com", .port = 443 }));
+    try std.testing.expect(!allows(&allow, .{ .host = "evilapi.anthropic.com", .port = 443 }));
+    try std.testing.expect(!allows(&allow, .{ .host = "api.anthropic.com", .port = 22 }));
+    try std.testing.expect(!allows(&.{}, .{ .host = "api.anthropic.com", .port = 443 }));
+}
+
+test "a leading dot allows the domain and its subdomains" {
+    const allow = [_][]const u8{".npmjs.org"};
+    try std.testing.expect(allows(&allow, .{ .host = "npmjs.org", .port = 443 }));
+    try std.testing.expect(allows(&allow, .{ .host = "registry.npmjs.org", .port = 443 }));
+    try std.testing.expect(!allows(&allow, .{ .host = "evilnpmjs.org", .port = 443 }));
+    try std.testing.expect(!allows(&allow, .{ .host = "npmjs.org.evil.com", .port = 443 }));
+}
 
 pub fn parseTarget(target: []const u8) !Target {
     const colon = std.mem.lastIndexOfScalar(u8, target, ':') orelse return error.MissingPort;

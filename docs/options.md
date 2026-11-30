@@ -188,6 +188,27 @@ string matching the pattern \[a-z0-9-]+
 
 
 
+## network\.allow
+
+
+
+Extra hosts the program may connect to on port 443, beyond the preset’s\. A leading dot also allows its subdomains, e\.g\. ` .npmjs.org `\.
+
+
+
+*Type:*
+list of string matching the pattern \\\.?\[a-z0-9-]+(\\\.\[a-z0-9-]+)\*
+
+
+
+*Default:*
+
+```nix
+[ ]
+```
+
+
+
 ## preset
 
 
@@ -252,6 +273,27 @@ attribute set of ((attribute set of string) or function that evaluates to a(n) a
 
 ```nix
 { }
+```
+
+
+
+## preset\.hosts
+
+
+
+Hosts the app connects to on port 443\. A leading dot also allows its subdomains, e\.g\. ` .npmjs.org `\.
+
+
+
+*Type:*
+list of string matching the pattern \\\.?\[a-z0-9-]+(\\\.\[a-z0-9-]+)\*
+
+
+
+*Default:*
+
+```nix
+[ ]
 ```
 
 

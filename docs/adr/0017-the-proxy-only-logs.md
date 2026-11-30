@@ -1,7 +1,7 @@
 # 17. The proxy only logs
 
 Date: 2026-11-17
-Status: Accepted
+Status: Superseded by [22](0022-the-proxy-allows-only-listed-hosts.md)
 
 ## Context
 

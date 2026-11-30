@@ -6,6 +6,11 @@ let
     default = [ ];
     description = "${description} Absolute, relative to the working directory, or starting with `~`.";
   };
+  hosts = description: mkOption {
+    type = types.listOf (types.strMatching "\\.?[a-z0-9-]+(\\.[a-z0-9-]+)*");
+    default = [ ];
+    description = "${description} A leading dot also allows its subdomains, e.g. `.npmjs.org`.";
+  };
 in
 {
   options = {
@@ -26,6 +31,7 @@ in
           setEnv = mkOption { type = types.functionTo (types.attrsOf types.str); default = _: { }; description = "Env vars set in the sandbox, given `pkgs`. Store paths in them must be in `packages`."; };
           gatewayEnv = mkOption { type = types.attrsOf (types.either (types.attrsOf types.str) (types.functionTo (types.attrsOf types.str))); default = { }; description = "Env vars the app gets per gateway name, or a function of the gateway; `{url}` becomes the gateway's address."; };
           rules = mkOption { type = types.listOf types.attrs; description = "SBPL rules the app needs."; };
+          hosts = hosts "Hosts the app connects to on port 443.";
         };
       };
     };
@@ -57,6 +63,10 @@ in
       denyRead = paths "Paths the program may not read.";
       allowWrite = paths "Extra paths the program may write.";
       denyWrite = paths "Paths the program may not write.";
+    };
+
+    network = {
+      allow = hosts "Extra hosts the program may connect to on port 443, beyond the preset's.";
     };
   };
 }
