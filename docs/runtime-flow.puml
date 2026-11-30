@@ -40,7 +40,7 @@ Profile --> Main : sbpl.Profile (preset rules + exec/read per store path + files
 Main -> Launch : launch(init, sandbox_env, args, profile, env)
 Launch -> Gateway : start(argv, env + CONFINE_GATEWAY_PORT), wait until listening
 Launch -> Proxy : listen(127.0.0.1:0) → proxy port
-Launch -> Launch : serialize(profile + allow localhost:<proxy port>, localhost:<gateway port>) → SBPL text
+Launch -> Launch : serialize(profile + deny remote ip *:*, allow localhost:<proxy port>, localhost:<gateway port>) → SBPL text
 Launch -> Broker : listen(BROKER_SOCK)
 Launch -> Launch : sandbox Environ.Map (preset env names + PATH, SHELL, BROKER_SOCK, BROKER_TICKET, HTTPS_PROXY, NO_PROXY, gatewayEnv with {url})
 Launch -> Registry : parseAdapters(manifest.adapters)
@@ -65,6 +65,12 @@ group model request
   Bin -> Gateway : HTTP to {url}
   Gateway -> Gateway : add credentials, forward to the fixed upstream
   Gateway --> Bin : streamed response
+end
+
+group HTTPS
+  Bin -> Proxy : CONNECT host:443
+  Proxy -> Proxy : host in network.allow? else 403
+  Proxy --> Bin : tunnel to host
 end
 
 group broker call

@@ -119,6 +119,7 @@ pub const Filter = union(enum) {
     socket_domain: SocketDomain,
     target: []const u8,
     remote_tcp: []const u8,
+    remote_ip: []const u8,
     remote_unix_socket: Expr,
     regex: []const u8,
     require_all: []const Filter,
@@ -144,6 +145,9 @@ pub const Filter = union(enum) {
             },
             .remote_tcp => |address| {
                 try writer.print("(remote tcp \"{s}\")", .{address});
+            },
+            .remote_ip => |address| {
+                try writer.print("(remote ip \"{s}\")", .{address});
             },
             .remote_unix_socket => |expr| {
                 try writer.writeAll("(remote unix-socket (path-literal ");
@@ -206,6 +210,11 @@ test "write filter" {
 
     try (Filter{ .remote_tcp = "*:443" }).write(w);
     try std.testing.expectEqualStrings("(remote tcp \"*:443\")", aw.written());
+
+    aw.clearRetainingCapacity();
+
+    try (Filter{ .remote_ip = "*:*" }).write(w);
+    try std.testing.expectEqualStrings("(remote ip \"*:*\")", aw.written());
 
     aw.clearRetainingCapacity();
 

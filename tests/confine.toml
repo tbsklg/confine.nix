@@ -8,6 +8,9 @@ greeting = "moin"
 [filesystem]
 allowRead = ["~/notes"]
 
+[network]
+allow = ["github.com", ".npmjs.org"]
+
 [define.adapters.greet]
 package = "hello"
 

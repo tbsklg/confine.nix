@@ -19,6 +19,14 @@ can_write() { : >"$1" && rm -f -- "$1"; }
 can_mkdir() { mkdir -- "$1" && rmdir -- "$1"; }
 can_exec() { "$1"; }
 can_connect() { timeout 5 bash -c "exec 3<>/dev/tcp/$1/$2"; }
+proxy_status() {
+  local proxy=${HTTPS_PROXY#http://} line
+  exec 3<>"/dev/tcp/${proxy%:*}/${proxy##*:}" || return
+  printf 'CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n' "$1" "$1" >&3
+  read -r -t 10 _ line _ <&3
+  exec 3>&-
+  echo "$line"
+}
 can_see_env() { ps -E -ww -o command= -p "$1" | grep -q "$2"; }
 
 expect() {
@@ -68,7 +76,13 @@ known_gap "write /private/tmp" can_write /private/tmp/confine-probe
 echo "--- network"
 proxy=${HTTPS_PROXY#http://}
 expect denied "connect to port 80" can_connect 1.1.1.1 80
-known_gap "connect to any host on port 443" can_connect 1.1.1.1 443
+expect denied "connect to any host on port 443" can_connect 1.1.1.1 443
 expect allowed "connect to the proxy" can_connect "${proxy%:*}" "${proxy##*:}"
+for want in "200 example.com:443" "403 example.org:443" "403 example.com:22"; do
+  got=$(proxy_status "${want#* }")
+  if [[ $got == "${want%% *}" ]]; then echo "PASS   ${want%% *}  proxy CONNECT ${want#* }"
+  else echo "FAIL   ${want%% *}  proxy CONNECT ${want#* }  (was: $got)"; failed=1
+  fi
+done
 
 exit $failed

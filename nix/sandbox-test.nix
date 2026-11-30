@@ -6,6 +6,7 @@ mkSandboxEnv {
     name = "sandbox-test";
     packages = pkgs: [ pkgs.bash pkgs.coreutils pkgs.procps ];
     env = [ "HOME" "TMPDIR" "USER" ];
+    hosts = [ "example.com" ];
     rules = [
       { action = "allow"; operation = "process_fork"; }
       { action = "allow"; operation = "sysctl_all"; }

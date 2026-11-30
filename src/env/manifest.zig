@@ -18,11 +18,16 @@ pub const FileSystem = struct {
     denyWrite: []const []const u8 = &.{},
 };
 
+pub const Network = struct {
+    allow: []const []const u8 = &.{},
+};
+
 pub const Manifest = struct {
     preset: Preset,
     adapters: []const registry.Adapter = &.{},
     gateway: ?gateway.Gateway = null,
     filesystem: FileSystem = .{},
+    network: Network = .{},
     shell: [:0]const u8,
 };
 
@@ -51,6 +56,18 @@ test "parses a manifest and defaults filesystem" {
     try std.testing.expectEqualStrings("gitlab", manifest.adapters[0].name);
     try std.testing.expectEqual(0, manifest.filesystem.allowWrite.len);
     try std.testing.expectEqual(null, manifest.gateway);
+    try std.testing.expectEqual(0, manifest.network.allow.len);
+}
+
+test "parses the hosts the network allows" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+
+    const manifest = try parse(arena_state.allocator(),
+        \\{"shell":"/bin/sh","preset":{"name":"claude","profile":{}},"network":{"allow":["api.anthropic.com",".npmjs.org"]}}
+    );
+
+    try std.testing.expectEqualStrings(".npmjs.org", manifest.network.allow[1]);
 }
 
 test "parses a gateway with its command and env" {

@@ -64,7 +64,7 @@ pub fn launch(init: std.process.Init, sandbox_env: SandboxEnv, user_args: []cons
     const thread = try std.Thread.spawn(.{}, broker.serveLoop, .{ io, init.gpa, &server, &ctx });
     thread.detach();
 
-    const proxy_thread = try std.Thread.spawn(.{}, serveProxy, .{ io, &proxy_server });
+    const proxy_thread = try std.Thread.spawn(.{}, serveProxy, .{ io, &proxy_server, manifest.network.allow });
     proxy_thread.detach();
 
     const status = waitAgent(pid) catch |err| {
@@ -142,12 +142,13 @@ fn writeSecretNames(sources: secret.Sources, w: *std.Io.Writer) std.Io.Writer.Er
     }
 }
 
-fn serveProxy(io: std.Io, server: *std.Io.net.Server) void {
-    proxy.serve(io, server) catch |err| log.err("proxy stopped: {t}", .{err});
+fn serveProxy(io: std.Io, server: *std.Io.net.Server, allow: []const []const u8) void {
+    proxy.serve(io, server, allow) catch |err| log.err("proxy stopped: {t}", .{err});
 }
 
 fn finalProfile(arena: std.mem.Allocator, profile: sbpl.Profile, proxy_port: u16, running: ?gateway.Running, tag: []const u8) ![:0]u8 {
     const proxy_rules = try arena.dupe(sbpl.Rule, &.{
+        sbpl.Rule.deny(.network_outbound, .{ .remote_ip = "*:*" }),
         sbpl.Rule.allow(.network_outbound, .{ .remote_tcp = try std.fmt.allocPrint(arena, "localhost:{d}", .{proxy_port}) }),
     });
     const gateway_rules: []const sbpl.Rule = if (running) |r| try arena.dupe(sbpl.Rule, &.{
@@ -165,7 +166,7 @@ fn finalProfile(arena: std.mem.Allocator, profile: sbpl.Profile, proxy_port: u16
     return arena.dupeZ(u8, aw.written());
 }
 
-test "finalProfile lets the program reach the proxy and the gateway, and keeps the preset's network rules" {
+test "finalProfile lets the program reach the proxy and the gateway, and nothing else over IP" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
 
@@ -173,10 +174,13 @@ test "finalProfile lets the program reach the proxy and the gateway, and keeps t
     const running: gateway.Running = .{ .name = "anthropic", .port = 4712, .url = "http://127.0.0.1:4712", .child = undefined };
     const written = try finalProfile(arena_state.allocator(), preset, 4711, running, "confine-1");
 
-    try std.testing.expect(std.mem.indexOf(u8, written, "(allow network-outbound (remote tcp \"*:443\"))") != null);
-    try std.testing.expect(std.mem.indexOf(u8, written, "(allow network-outbound (remote tcp \"localhost:4711\"))") != null);
-    try std.testing.expect(std.mem.indexOf(u8, written, "(allow network-outbound (remote tcp \"localhost:4712\"))") != null);
-    try std.testing.expect(std.mem.indexOf(u8, written, "(deny network-outbound") == null);
+    const preset_allow = std.mem.indexOf(u8, written, "(allow network-outbound (remote tcp \"*:443\"))").?;
+    const deny = std.mem.indexOf(u8, written, "(deny network-outbound (remote ip \"*:*\")").?;
+    const proxy_allow = std.mem.indexOf(u8, written, "(allow network-outbound (remote tcp \"localhost:4711\"))").?;
+    const gateway_allow = std.mem.indexOf(u8, written, "(allow network-outbound (remote tcp \"localhost:4712\"))").?;
+    try std.testing.expect(preset_allow < deny);
+    try std.testing.expect(deny < proxy_allow);
+    try std.testing.expect(deny < gateway_allow);
 }
 
 const Command = struct {

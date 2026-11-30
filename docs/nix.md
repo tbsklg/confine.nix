@@ -60,7 +60,7 @@ packages.aarch64-darwin.default = confine.lib.mkSandboxEnv {
 
 ## Presets
 
-A preset is a plain attrset: the packages a program needs, the env vars it gets or is set and its Seatbelt rules. Any program can have one. This one is for curl, which may reach HTTPS hosts and nothing else, not even the project:
+A preset is a plain attrset: the packages a program needs, the env vars it gets or is set, its Seatbelt rules and the hosts it connects to. Any program can have one. This one is for curl, which may reach example.com and nothing else, not even the project:
 
 ```nix
 packages.aarch64-darwin.curl = confine.lib.mkSandboxEnv {
@@ -70,12 +70,11 @@ packages.aarch64-darwin.curl = confine.lib.mkSandboxEnv {
     name = "curl";
     packages = pkgs: [ pkgs.curl pkgs.cacert ];
     setEnv = pkgs: { CURL_CA_BUNDLE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"; };
+    hosts = [ "example.com" ];
     rules = [
       { action = "allow"; operation = "file_read_metadata"; }
       { action = "allow"; operation = "file_map_executable"; }
       { action = "allow"; operation = "sysctl_all"; }
-      { action = "allow"; operation = "network_outbound"; filter = { remote_tcp = "*:443"; }; }
-      { action = "allow"; operation = "network_outbound"; filter = { remote_unix_socket = { literal = "/private/var/run/mDNSResponder"; }; }; }
     ];
   };
 };
@@ -96,6 +95,7 @@ The sandbox denies everything no rule allows. confine adds rules in this order:
 3. read and execute for the env's store paths
 4. `filesystem`
 5. confine's own denies: `flake.nix`, `flake.lock` and `confine.toml` in the project, `~/.confine` and the keychain
+6. confine's network: every IP connection denied, then the proxy and the gateway allowed
 
 For the same operation, a later rule wins. A rule for a specific operation, like `file-write-data`, wins over a wildcard, like `file-write*`, wherever it stands. So a deny on `file-write*` alone doesn't hold. confine denies its own paths for `file-write*` and every specific write operation, so neither a preset nor `filesystem` can open them.
 
