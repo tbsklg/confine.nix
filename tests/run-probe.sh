@@ -27,4 +27,4 @@ cd "$project"
 git init -q
 touch flake.nix .envrc
 mkdir -p "$env_dir" && touch "$env_dir/confine.toml"
-CANARY_ENV=confine-canary "$probe" sandbox-probe
+CANARY_ENV=confine-canary "$probe" sandbox-probe </dev/null

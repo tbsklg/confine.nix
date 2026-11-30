@@ -24,3 +24,4 @@ Why confine works the way it does, one decision per record. A record is never re
 20. [Update and apply are separate commands](0020-update-and-apply-are-separate.md)
 21. [Man pages are built from the Markdown reference](0021-man-pages-from-markdown.md)
 22. [The proxy allows only listed hosts](0022-the-proxy-allows-only-listed-hosts.md)
+23. [Ask for a host; Always Allow is a line in network.allow](0023-ask-for-a-host-remember-it-in-a-list.md)

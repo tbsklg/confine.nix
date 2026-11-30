@@ -34,7 +34,9 @@ Inside the sandbox, the program:
 - can't read `~/.confine` or the keychains
 - runs only programs from the env
 - reaches an API through the gateway and your tools through the broker, with [confine-client](confine-client.md)
-- connects only through confine's proxy, only to the hosts the preset and `[network]` allow, on port 443
+- connects only through confine's proxy, only to the hosts the preset, `[network]` and `network.allow` allow, on port 443
+
+When the program asks for another host and confine was started from a terminal, a dialog asks you: Deny, Allow Once for this session, or Always Allow, which adds the host to `network.allow`. No answer in 60 seconds denies. Each host is asked about once per session. Without a terminal, confine refuses at once.
 
 Everything no rule allows is denied.
 
@@ -54,6 +56,7 @@ Set in the sandbox:
 
 - `~/.confine/confine.keychain-db`: confine's keychain, for gateway and adapter secrets. Create it once with `security create-keychain ~/.confine/confine.keychain-db` and `security set-keychain-settings ~/.confine/confine.keychain-db`.
 - `~/.confine/envs/<name>/`: The env's `flake.nix`, `flake.lock`, `confine.toml` and schema. Neither readable nor writable from the sandbox.
+- `~/.confine/envs/<name>/network.allow`: Hosts you allowed always, one per line, as in `[network] allow`. Read at each start; delete a line to take it back.
 - `~/.confine/run/<pid>/`: The session's private directory: the broker socket and the pipes secrets travel through. Removed at exit.
 
 ## Exit status

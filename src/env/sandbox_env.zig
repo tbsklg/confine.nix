@@ -45,7 +45,7 @@ const test_paths =
 
 fn testManifest(comptime binary: []const u8) []const u8 {
     return
-    \\{"shell":"/bin/sh","preset":{"name":"claude","profile":{}},
+    \\{"name":"dev","shell":"/bin/sh","preset":{"name":"claude","profile":{}},
     \\ "adapters":[{"name":"gitlab","binary":"
     ++ binary ++
         \\","capabilities":[]}]}

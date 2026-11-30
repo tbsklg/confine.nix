@@ -1,0 +1,293 @@
+const std = @import("std");
+
+const Firewall = @This();
+
+pub const allowed_port = 443;
+
+pub const Answer = enum { deny, once, always, none };
+
+pub const Verdict = enum { listed, once, always, denied, no_answer, unlisted };
+
+pub const Prompt = struct {
+    env: []const u8,
+    cwd: []const u8,
+};
+
+pub const AskFn = *const fn (prompt: Prompt, host: []const u8, can_always: bool) Answer;
+
+allow: []const []const u8,
+ask: ?AskFn = null,
+prompt: Prompt = .{ .env = "", .cwd = "" },
+allow_file: ?[]const u8 = null,
+
+arena: std.heap.ArenaAllocator,
+session: std.StringHashMapUnmanaged(Verdict) = .empty,
+session_lock: std.Io.Mutex = .init,
+asking: std.Io.Mutex = .init,
+
+const log = std.log.scoped(.proxy);
+
+pub fn decide(self: *Firewall, io: std.Io, host: []const u8, port: u16) Verdict {
+    if (port != allowed_port) return .unlisted;
+    if (allows(self.allow, host)) return .listed;
+    const ask = self.ask orelse return .unlisted;
+
+    var lower_buf: [max_host_len]u8 = undefined;
+    const lower = plainHost(&lower_buf, host) orelse return .unlisted;
+
+    if (self.remembered(io, lower)) |verdict| return verdict;
+
+    self.asking.lockUncancelable(io);
+    defer self.asking.unlock(io);
+    if (self.remembered(io, lower)) |verdict| return verdict;
+
+    const verdict: Verdict = switch (ask(self.prompt, lower, self.allow_file != null)) {
+        .deny => .denied,
+        .once => .once,
+        .always => if (self.allow_file) |path| always: {
+            appendAllowFile(io, path, lower) catch |err| {
+                log.warn("could not add {s} to {s}: {t}", .{ lower, path, err });
+                break :always .once;
+            };
+            break :always .always;
+        } else .once,
+        .none => .no_answer,
+    };
+    self.remember(io, lower, verdict);
+    return verdict;
+}
+
+fn remembered(self: *Firewall, io: std.Io, host: []const u8) ?Verdict {
+    self.session_lock.lockUncancelable(io);
+    defer self.session_lock.unlock(io);
+    return self.session.get(host);
+}
+
+fn remember(self: *Firewall, io: std.Io, host: []const u8, verdict: Verdict) void {
+    self.session_lock.lockUncancelable(io);
+    defer self.session_lock.unlock(io);
+    const arena = self.arena.allocator();
+    const key = arena.dupe(u8, host) catch return;
+    self.session.put(arena, key, verdict) catch {};
+}
+
+pub fn allows(allow: []const []const u8, host: []const u8) bool {
+    for (allow) |entry| {
+        if (matches(entry, host)) return true;
+    }
+    return false;
+}
+
+fn matches(entry: []const u8, host: []const u8) bool {
+    if (entry.len > 1 and entry[0] == '.') {
+        if (std.ascii.eqlIgnoreCase(host, entry[1..])) return true;
+        return host.len > entry.len and std.ascii.endsWithIgnoreCase(host, entry);
+    }
+    return std.ascii.eqlIgnoreCase(host, entry);
+}
+
+const max_host_len = 255;
+
+fn plainHost(buf: *[max_host_len]u8, host: []const u8) ?[]const u8 {
+    if (host.len == 0 or host.len > buf.len) return null;
+    const lower = std.ascii.lowerString(buf, host);
+    if (!isHost(lower)) return null;
+    return lower;
+}
+
+fn isHost(text: []const u8) bool {
+    if (text.len == 0) return false;
+    var labels = std.mem.splitScalar(u8, text, '.');
+    while (labels.next()) |label| {
+        if (label.len == 0) return false;
+        for (label) |c| {
+            if (!std.ascii.isLower(c) and !std.ascii.isDigit(c) and c != '-') return false;
+        }
+    }
+    return true;
+}
+
+fn isEntry(text: []const u8) bool {
+    return isHost(if (std.mem.startsWith(u8, text, ".")) text[1..] else text);
+}
+
+pub fn parseAllowFile(arena: std.mem.Allocator, bytes: []const u8, bad_line: *usize) ![]const []const u8 {
+    var entries: std.ArrayList([]const u8) = .empty;
+    var lines = std.mem.splitScalar(u8, bytes, '\n');
+    var number: usize = 0;
+    while (lines.next()) |raw| {
+        number += 1;
+        const line = std.mem.trim(u8, raw, " \t\r");
+        if (line.len == 0 or line[0] == '#') continue;
+        if (!isEntry(line)) {
+            bad_line.* = number;
+            return error.InvalidHost;
+        }
+        try entries.append(arena, line);
+    }
+    return entries.items;
+}
+
+pub fn readAllowFile(arena: std.mem.Allocator, io: std.Io, path: []const u8, bad_line: *usize) ![]const []const u8 {
+    const bytes = std.Io.Dir.cwd().readFileAlloc(io, path, arena, .limited(1024 * 1024)) catch |err| switch (err) {
+        error.FileNotFound => return &.{},
+        else => return err,
+    };
+    return parseAllowFile(arena, bytes, bad_line);
+}
+
+pub fn appendAllowFile(io: std.Io, path: []const u8, host: []const u8) !void {
+    var file = try std.Io.Dir.cwd().createFile(io, path, .{ .truncate = false, .lock = .exclusive });
+    defer file.close(io);
+    const end = try file.length(io);
+    var line_buf: [max_host_len + 1]u8 = undefined;
+    try file.writePositionalAll(io, try std.fmt.bufPrint(&line_buf, "{s}\n", .{host}), end);
+}
+
+pub fn init(gpa: std.mem.Allocator, allow: []const []const u8) Firewall {
+    return .{ .allow = allow, .arena = .init(gpa) };
+}
+
+pub fn deinit(self: *Firewall) void {
+    self.arena.deinit();
+}
+
+test "allows a listed host on port 443" {
+    const allow = [_][]const u8{"api.anthropic.com"};
+    try std.testing.expect(allows(&allow, "api.anthropic.com"));
+    try std.testing.expect(allows(&allow, "API.Anthropic.com"));
+}
+
+test "refuses a host that isn't listed" {
+    const allow = [_][]const u8{"api.anthropic.com"};
+    try std.testing.expect(!allows(&allow, "anthropic.com"));
+    try std.testing.expect(!allows(&allow, "x.api.anthropic.com"));
+    try std.testing.expect(!allows(&allow, "evilapi.anthropic.com"));
+    try std.testing.expect(!allows(&.{}, "api.anthropic.com"));
+}
+
+test "a leading dot allows the domain and its subdomains" {
+    const allow = [_][]const u8{".npmjs.org"};
+    try std.testing.expect(allows(&allow, "npmjs.org"));
+    try std.testing.expect(allows(&allow, "registry.npmjs.org"));
+    try std.testing.expect(!allows(&allow, "evilnpmjs.org"));
+    try std.testing.expect(!allows(&allow, "npmjs.org.evil.com"));
+}
+
+var asked: usize = 0;
+
+fn answerWith(comptime answer: Answer) AskFn {
+    return struct {
+        fn ask(_: Prompt, _: []const u8, _: bool) Answer {
+            asked += 1;
+            return answer;
+        }
+    }.ask;
+}
+
+test "a listed host is never asked about, another port is refused" {
+    var firewall = init(std.testing.allocator, &.{"example.com"});
+    defer firewall.deinit();
+    firewall.ask = answerWith(.once);
+    asked = 0;
+
+    try std.testing.expectEqual(.listed, firewall.decide(std.testing.io, "example.com", 443));
+    try std.testing.expectEqual(.unlisted, firewall.decide(std.testing.io, "example.org", 22));
+    try std.testing.expectEqual(0, asked);
+}
+
+test "without asking, an unlisted host is refused" {
+    var firewall = init(std.testing.allocator, &.{});
+    defer firewall.deinit();
+
+    try std.testing.expectEqual(.unlisted, firewall.decide(std.testing.io, "example.org", 443));
+}
+
+test "a host is asked about once per session, whatever the answer" {
+    inline for (.{ .{ Answer.once, Verdict.once }, .{ Answer.deny, Verdict.denied }, .{ Answer.none, Verdict.no_answer } }) |case| {
+        var firewall = init(std.testing.allocator, &.{});
+        defer firewall.deinit();
+        firewall.ask = answerWith(case[0]);
+        asked = 0;
+
+        try std.testing.expectEqual(case[1], firewall.decide(std.testing.io, "example.org", 443));
+        try std.testing.expectEqual(case[1], firewall.decide(std.testing.io, "Example.ORG", 443));
+        try std.testing.expectEqual(1, asked);
+    }
+}
+
+test "a name that isn't a plain host is refused without asking" {
+    var firewall = init(std.testing.allocator, &.{});
+    defer firewall.deinit();
+    firewall.ask = answerWith(.once);
+    asked = 0;
+
+    try std.testing.expectEqual(.unlisted, firewall.decide(std.testing.io, "::1", 443));
+    try std.testing.expectEqual(.unlisted, firewall.decide(std.testing.io, "exa_mple.org", 443));
+    try std.testing.expectEqual(.unlisted, firewall.decide(std.testing.io, "example..org", 443));
+    try std.testing.expectEqual(0, asked);
+}
+
+test "always allow appends the host to the allow file" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const dir = try tmp.dir.realPathFileAlloc(std.testing.io, ".", arena);
+    const path = try std.fs.path.join(arena, &.{ dir, "network.allow" });
+
+    var firewall = init(std.testing.allocator, &.{});
+    defer firewall.deinit();
+    firewall.ask = answerWith(.always);
+    firewall.allow_file = path;
+
+    try std.testing.expectEqual(.always, firewall.decide(std.testing.io, "Example.org", 443));
+    try std.testing.expectEqual(.always, firewall.decide(std.testing.io, "registry.npmjs.org", 443));
+
+    var bad_line: usize = 0;
+    const allow = try readAllowFile(arena, std.testing.io, path, &bad_line);
+    try std.testing.expectEqual(2, allow.len);
+    try std.testing.expectEqualStrings("example.org", allow[0]);
+    try std.testing.expectEqualStrings("registry.npmjs.org", allow[1]);
+}
+
+test "always allow without an allow file allows once" {
+    var firewall = init(std.testing.allocator, &.{});
+    defer firewall.deinit();
+    firewall.ask = answerWith(.always);
+
+    try std.testing.expectEqual(.once, firewall.decide(std.testing.io, "example.org", 443));
+}
+
+test "a missing allow file is empty" {
+    var bad_line: usize = 0;
+    try std.testing.expectEqual(0, (try readAllowFile(std.testing.allocator, std.testing.io, "/nonexistent/network.allow", &bad_line)).len);
+}
+
+test "the allow file holds one host per line, with comments" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+
+    var bad_line: usize = 0;
+    const allow = try parseAllowFile(arena_state.allocator(),
+        \\# added by confine
+        \\example.org
+        \\
+        \\  .npmjs.org
+        \\
+    , &bad_line);
+    try std.testing.expectEqual(2, allow.len);
+    try std.testing.expectEqualStrings(".npmjs.org", allow[1]);
+}
+
+test "a line that isn't a host fails the allow file" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+
+    var bad_line: usize = 0;
+    try std.testing.expectError(error.InvalidHost, parseAllowFile(arena_state.allocator(), "example.org\n*.evil.com\n", &bad_line));
+    try std.testing.expectEqual(2, bad_line);
+    try std.testing.expectError(error.InvalidHost, parseAllowFile(arena_state.allocator(), "Example.org:443\n", &bad_line));
+    try std.testing.expectEqual(1, bad_line);
+}

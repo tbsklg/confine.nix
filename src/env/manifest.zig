@@ -23,6 +23,7 @@ pub const Network = struct {
 };
 
 pub const Manifest = struct {
+    name: []const u8,
     preset: Preset,
     adapters: []const registry.Adapter = &.{},
     gateway: ?gateway.Gateway = null,
@@ -40,7 +41,7 @@ test "parses a manifest and defaults filesystem" {
     defer arena_state.deinit();
 
     const manifest = try parse(arena_state.allocator(),
-        \\{"shell":"/nix/store/lw5h7x6kxqdx6m8wnsqjjzj6fd1i9x2j-bash-5.3/bin/bash","preset":{"name":"claude","env":["HOME"],"setEnv":{"SSL_CERT_FILE":"/nix/store/x-cacert/ca-bundle.crt"},
+        \\{"name":"dev","shell":"/nix/store/lw5h7x6kxqdx6m8wnsqjjzj6fd1i9x2j-bash-5.3/bin/bash","preset":{"name":"claude","env":["HOME"],"setEnv":{"SSL_CERT_FILE":"/nix/store/x-cacert/ca-bundle.crt"},
         \\  "profile":{"rules":[
         \\    {"action":"allow","operation":"file_all","filter":{"subpath":{"param_append":{"param":"HOME","suffix":"/.claude"}}}},
         \\    {"action":"allow","operation":"process_fork"}
@@ -49,6 +50,7 @@ test "parses a manifest and defaults filesystem" {
         \\   "capabilities":[{"name":"cli","description":"Run glab","params":[{"name":"args","kind":"list"}],"argv":["{args}"]}]}]}
     );
 
+    try std.testing.expectEqualStrings("dev", manifest.name);
     try std.testing.expectEqualStrings("/nix/store/lw5h7x6kxqdx6m8wnsqjjzj6fd1i9x2j-bash-5.3/bin/bash", manifest.shell);
     try std.testing.expectEqualStrings("/nix/store/x-cacert/ca-bundle.crt", manifest.preset.setEnv.map.get("SSL_CERT_FILE").?);
     try std.testing.expectEqualStrings("/.claude", manifest.preset.profile.rules[0].filter.?.subpath.param_append.suffix);
@@ -64,7 +66,7 @@ test "parses the hosts the network allows" {
     defer arena_state.deinit();
 
     const manifest = try parse(arena_state.allocator(),
-        \\{"shell":"/bin/sh","preset":{"name":"claude","profile":{}},"network":{"allow":["api.anthropic.com",".npmjs.org"]}}
+        \\{"name":"dev","shell":"/bin/sh","preset":{"name":"claude","profile":{}},"network":{"allow":["api.anthropic.com",".npmjs.org"]}}
     );
 
     try std.testing.expectEqualStrings(".npmjs.org", manifest.network.allow[1]);
@@ -75,7 +77,7 @@ test "parses a gateway with its command and env" {
     defer arena_state.deinit();
 
     const manifest = try parse(arena_state.allocator(),
-        \\{"shell":"/bin/sh","preset":{"name":"claude","profile":{}},
+        \\{"name":"dev","shell":"/bin/sh","preset":{"name":"claude","profile":{}},
         \\ "gateway":{"name":"bedrock",
         \\   "argv":["/nix/store/lw5h7x6kxqdx6m8wnsqjjzj6fd1i9x2j-aws-sigv4-proxy-1.13/bin/aws-sigv4-proxy","--port","127.0.0.1:{port}"],
         \\   "env":{"AWS_PROFILE":"acme-bedrock"}}}
@@ -91,7 +93,7 @@ test "a gateway without env gets an empty one" {
     defer arena_state.deinit();
 
     const manifest = try parse(arena_state.allocator(),
-        \\{"shell":"/bin/sh","preset":{"name":"claude","profile":{}},
+        \\{"name":"dev","shell":"/bin/sh","preset":{"name":"claude","profile":{}},
         \\ "gateway":{"name":"anthropic","argv":["/nix/store/lw5h7x6kxqdx6m8wnsqjjzj6fd1i9x2j-caddy-2.11.7/bin/caddy","run"]}}
     );
 
@@ -103,7 +105,7 @@ test "rejects a gateway with a secret inline" {
     defer arena_state.deinit();
 
     try std.testing.expectError(error.UnknownField, parse(arena_state.allocator(),
-        \\{"shell":"/bin/sh","preset":{"name":"claude","profile":{}},
+        \\{"name":"dev","shell":"/bin/sh","preset":{"name":"claude","profile":{}},
         \\ "gateway":{"name":"x","argv":[],"apiKey":"sk-x"}}
     ));
 }
@@ -113,7 +115,7 @@ test "rejects unknown fields" {
     defer arena_state.deinit();
 
     try std.testing.expectError(error.UnknownField, parse(arena_state.allocator(),
-        \\{"shell":"/bin/sh","preset":{"name":"claude","profile":{}},"secrets":{"GITLAB_TOKEN":"glpat-x"}}
+        \\{"name":"dev","shell":"/bin/sh","preset":{"name":"claude","profile":{}},"secrets":{"GITLAB_TOKEN":"glpat-x"}}
     ));
 }
 
@@ -122,7 +124,7 @@ test "rejects an unknown sbpl operation" {
     defer arena_state.deinit();
 
     try std.testing.expectError(error.InvalidEnumTag, parse(arena_state.allocator(),
-        \\{"shell":"/bin/sh","preset":{"name":"claude","profile":{"rules":[{"action":"allow","operation":"process_everything"}]}}}
+        \\{"name":"dev","shell":"/bin/sh","preset":{"name":"claude","profile":{"rules":[{"action":"allow","operation":"process_everything"}]}}}
     ));
 }
 
@@ -131,7 +133,7 @@ test "a preset can't turn off deny default" {
     defer arena_state.deinit();
 
     try std.testing.expectError(error.UnknownField, parse(arena_state.allocator(),
-        \\{"shell":"/bin/sh","preset":{"name":"x","profile":{"deny_default":false,"rules":[]}}}
+        \\{"name":"dev","shell":"/bin/sh","preset":{"name":"x","profile":{"deny_default":false,"rules":[]}}}
     ));
 }
 
@@ -140,7 +142,7 @@ test "parses a rule that allows the project except dot paths" {
     defer arena_state.deinit();
 
     const manifest = try parse(arena_state.allocator(),
-        \\{"shell":"/bin/sh","preset":{"name":"x","profile":{"rules":[
+        \\{"name":"dev","shell":"/bin/sh","preset":{"name":"x","profile":{"rules":[
         \\  {"action":"allow","operation":"file_all","filter":{"require_all":[{"subpath":{"param":"CWD"}},{"require_not":{"regex":"/\\."}}]}}
         \\]}}}
     );

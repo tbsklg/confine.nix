@@ -5,7 +5,7 @@ confine logs to the macOS unified log under the subsystem `tbsklg.confine`, with
 - `confine`: the session, the secrets loaded by name, the profile and how the program exited
 - `broker`: each method the program called, with its outcome and duration, and for a failed command its exit status
 - `gateway`: when the gateway started and stopped
-- `proxy`: each connection the program made through the proxy: `CONNECT host:port 200` when the tunnel opens, and the bytes sent and received when it closes; `403` for a host `[network]` doesn't allow, `502` when the host can't be reached, and `400`, `405` or `431` for a request it can't relay. Only the request line is logged, never headers
+- `proxy`: each connection the program made through the proxy: `CONNECT host:port 200` when the tunnel opens, and the bytes sent and received when it closes; `200 allowed once` or `200 allowed always` for a host you allowed in the dialog, `403 denied` or `403 no answer` for one you didn't, `403` for a host `[network]` doesn't allow, `502` when the host can't be reached, and `400`, `405` or `431` for a request it can't relay. Only the request line is logged, never headers
 
 Each operation the sandbox blocks is logged by macOS itself and tagged `confine-<pid>`, where `<pid>` is the session in the first `confine` line. The log holds no params, output or secret values, except the first stderr line of a failed command at `debug` level, which macOS doesn't keep on disk. The program can't read it. To see the full Seatbelt profile, run `confine-<name> --confine-config`.
 
@@ -56,4 +56,4 @@ CONNECT no-such-host.invalid:443 502 UnknownHostName, 12ms
 CONNECT example.org:443 403 not in [network] allow, 0ms
 ```
 
-A tunnel still open when the session ends has only its first line. To allow a refused host, add it to `[network] allow` and run `confine apply`. Calls through the gateway don't go through the proxy, so they aren't in this log.
+A tunnel still open when the session ends has only its first line. To allow a refused host, start the program from a terminal and allow it in the dialog, or add it to `[network] allow` and run `confine apply`. Calls through the gateway don't go through the proxy, so they aren't in this log.
