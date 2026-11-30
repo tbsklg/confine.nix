@@ -1,16 +1,29 @@
 # confine
 
-Run a program in a confine sandbox.
+Set up envs and run programs in their sandbox.
 
 ## Synopsis
 
 ```
+confine init [name]
+confine apply [name]
+confine update [--check] [name]
 confine-<name> [command [args …]]
 confine-<name> --confine-config
 confine-<name> --confine-secret <service>
+confine --env <drv> [command [args …]]
+confine config --env <drv>
+confine secret set <service>
 ```
 
 ## Description
+
+`confine` manages the envs in `~/.confine/envs/`. `name` defaults to `dev`.
+
+- `init`: Create `~/.confine/envs/<name>/` from the template, build its schema and install `confine-<name>`. Refuses an env that exists; if a step fails, removes what it created.
+- `apply`: Install the env as its `confine.toml` says now. Until then, `confine-<name>` runs the env as it was installed.
+- `update`: Pull newer confine and ports into the env, install it, and print what changed. Refuses while `confine.toml` has changes that aren't applied.
+- `update --check`: Print what's newer. Changes nothing.
 
 `confine-<name>` is the launcher of an installed env. It starts the env's gateway, broker and proxy outside the sandbox, then runs `command` with `args` in the current directory under a Seatbelt profile. `command` is a program of the env. Without it, confine runs an interactive shell; nothing starts on its own.
 
@@ -28,6 +41,8 @@ Everything no rule allows is denied.
 - `--confine-config`: Print the env's config, the methods the program sees, and the Seatbelt profile. Starts nothing.
 - `--confine-secret <service>`: Ask for a secret without echo and store it as `<service>` in confine's keychain.
 
+`confine --env`, `confine config --env` and `confine secret set` do the same as the launcher, `--confine-config` and `--confine-secret`, for an env `drv` built with `confine.lib.mkSandboxEnv`, e.g. `./result`. `confine-<name>` runs `confine --env` with its env, so you rarely need these.
+
 ## Environment
 
 Set in the sandbox:
@@ -38,21 +53,25 @@ Set in the sandbox:
 ## Files
 
 - `~/.confine/confine.keychain-db`: confine's keychain, for gateway and adapter secrets. Create it once with `security create-keychain ~/.confine/confine.keychain-db` and `security set-keychain-settings ~/.confine/confine.keychain-db`.
-- `~/.confine/envs/<name>/`: The env's `flake.nix`, `confine.toml` and schema. Neither readable nor writable from the sandbox.
+- `~/.confine/envs/<name>/`: The env's `flake.nix`, `flake.lock`, `confine.toml` and schema. Neither readable nor writable from the sandbox.
 - `~/.confine/run/<pid>/`: The session's private directory: the broker socket and the pipes secrets travel through. Removed at exit.
 
 ## Exit status
 
-The program's exit status, or 128 plus the signal that ended it. 127 if the command can't be run, 1 if confine itself fails.
+`confine`: 0 on success, 1 on failure.
+
+`confine-<name>`: The program's exit status, or 128 plus the signal that ended it. 127 if the command can't be run, 1 if confine itself fails.
 
 ## Examples
 
 ```sh
-cd your-project
-confine-dev                          # a shell
-confine-dev claude
-confine-dev claude -p "run the tests"
-confine-dev --confine-secret anthropic-api-key
+confine init blog
+confine apply blog                   # after editing its confine.toml
+confine update --check blog
+cd ~/code/blog
+confine-blog                         # a shell
+confine-blog make test
+confine-blog --confine-secret anthropic-api-key
 ```
 
 ## See also

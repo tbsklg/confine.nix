@@ -8,7 +8,7 @@
       lib = import ./nix/lib.nix;
       system = "aarch64-darwin";
       pkgs = import nixpkgs { inherit system; };
-      inherit (lib.confineFor pkgs) zig confine confine-client tests;
+      inherit (lib.confineFor pkgs) zig confine confine-client man tests;
       config = import ./nix/config.nix { inherit nixpkgs; inherit (lib) mkSandboxEnv; };
     in
     {
@@ -16,6 +16,7 @@
         inherit (lib) mkSandboxEnv;
         inherit (config) fromConfig schemaFor;
         mkGateway = import ./nix/gateway.nix;
+        version = builtins.head (builtins.match ".*\n[[:space:]]*\.version = \"([^\"]+)\".*" (builtins.readFile ./build.zig.zon));
       };
 
       templates.default = {
@@ -25,7 +26,11 @@
 
       packages.${system} = {
         inherit confine confine-client;
-        default = confine;
+        default = pkgs.symlinkJoin {
+          name = "confine-${confine.version}";
+          paths = [ confine man ];
+          meta.mainProgram = "confine";
+        };
         options-doc = (pkgs.nixosOptionsDoc {
           options = builtins.removeAttrs (pkgs.lib.evalModules { modules = [ ./nix/options.nix ]; }).options [ "_module" ];
           transformOptions = opt: opt // { declarations = [ ]; };

@@ -38,7 +38,7 @@ pub fn main(init: std.process.Init) !void {
         .config => |env_path| env_path,
         .secret => |service| return storeSecret(arena, io, envMap, service),
         .init => |name| return init_mod.run(arena, io, envMap, name),
-        .update => |name| return update_mod.run(arena, io, envMap, name),
+        .update => |update| return if (update.check) update_mod.check(arena, io, envMap, update.name) else update_mod.run(arena, io, envMap, update.name),
         .apply => |name| return update_mod.apply(arena, io, envMap, name),
     };
     const sandbox_env = SandboxEnv.load(arena, io, env_path) catch |err| {

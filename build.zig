@@ -21,7 +21,6 @@ pub fn build(b: *std.Build) void {
     // target and optimize options) will be listed when running `zig build --help`
     // in this directory.
 
-    // The env template `confine init` writes; it lives outside src/ so `nix flake init -t` can use it too.
     const template = b.createModule(.{ .root_source_file = b.path("templates/template.zig") });
 
     const exe = b.addExecutable(.{
