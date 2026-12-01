@@ -41,7 +41,7 @@ Everything no rule allows is denied.
 - `--confine-config`: Print the env's config, the methods the program sees, and the Seatbelt profile. Starts nothing.
 - `--confine-secret <service>`: Ask for a secret without echo and store it as `<service>` in confine's keychain.
 
-`confine --env`, `confine config --env` and `confine secret set` do the same as the launcher, `--confine-config` and `--confine-secret`, for an env `drv` built with `confine.lib.mkSandboxEnv`, e.g. `./result`. `confine-<name>` runs `confine --env` with its env, so you rarely need these.
+`confine --env`, `confine config --env` and `confine secret set` do the same as the launcher, `--confine-config` and `--confine-secret`, for an env `drv` built with `confine.lib.mkSandboxEnv`, its `env` attribute. `confine-<name>` runs `confine --env` with its env, so you rarely need these.
 
 ## Environment
 

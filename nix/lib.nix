@@ -79,7 +79,8 @@ let
       "confine: ${lib.concatMapStringsSep ", " (adapter: adapter.name) clashes} adapter packages must not be in packages; the broker runs them outside the sandbox";
     pkgs.symlinkJoin {
       name = cfg.name;
-      paths = [ env launcher ];
+      paths = [ launcher ];
+      passthru = { inherit env; };
       meta.mainProgram = "confine-${cfg.name}";
     };
 in
