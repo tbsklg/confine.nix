@@ -11,6 +11,7 @@ let
     };
     nativeBuildInputs = [ zig.hook pkgs.removeReferencesTo ];
     zigBuildFlags = [ "--sysroot" pkgs.apple-sdk.sdkroot ];
+    zigCheckFlags = [ "--sysroot" pkgs.apple-sdk.sdkroot ];
     postFixup = ''
       remove-references-to -t ${zig} $out/bin/*
     '';

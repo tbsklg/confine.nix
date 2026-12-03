@@ -89,6 +89,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
     tests.root_module.addImport("template", template);
+    linkCoreFoundation(b, tests.root_module);
     test_step.dependOn(&b.addRunArtifact(tests).step);
 
     // Just like flags, top level steps are also listed in the `--help` menu.
@@ -122,4 +123,10 @@ pub fn build(b: *std.Build) void {
 fn addOsLog(b: *std.Build, module: *std.Build.Module) void {
     if (b.sysroot) |sdk| module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/include" }) });
     module.addCSourceFile(.{ .file = b.path("src/os_log.c") });
+    linkCoreFoundation(b, module);
+}
+
+fn linkCoreFoundation(b: *std.Build, module: *std.Build.Module) void {
+    if (b.sysroot orelse b.graph.environ_map.get("SDKROOT")) |sdk| module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "System/Library/Frameworks" }) });
+    module.linkFramework("CoreFoundation", .{});
 }

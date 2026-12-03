@@ -69,7 +69,8 @@ end
 
 group HTTPS
   Bin -> Proxy : CONNECT host:443
-  Proxy -> Proxy : host in network.allow? else 403
+  Proxy -> Proxy : host listed (preset, [network] allow, network.allow)?
+  Proxy -> Proxy : else, from a terminal: dialog Deny / Allow Once / Always Allow, else 403
   Proxy --> Bin : tunnel to host
 end
 
