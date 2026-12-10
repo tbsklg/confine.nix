@@ -6,18 +6,19 @@ const rpc = @import("broker/rpc.zig");
 const registry = @import("broker/registry.zig");
 const gateway = @import("gateway.zig");
 const proxy = @import("proxy/server.zig");
+const Allowlist = @import("proxy/allowlist.zig");
 const secret = @import("secret.zig");
 
-const Env = @import("env/env.zig");
+const Caller = @import("caller.zig");
 const SandboxEnv = @import("env/sandbox_env.zig");
-const Preset = @import("env/manifest.zig").Preset;
+const Manifest = @import("env/manifest.zig").Manifest;
 
 const log = std.log.scoped(.confine);
 
 const Argv = [:null]const ?[*:0]const u8;
 const Parameters = [8:null]?[*:0]const u8;
 
-pub fn launch(init: std.process.Init, sandbox_env: SandboxEnv, user_args: []const [:0]const u8, profile: sbpl.Profile, env: Env) !u8 {
+pub fn launch(init: std.process.Init, sandbox_env: SandboxEnv, user_args: []const [:0]const u8, profile: sbpl.Profile, caller: Caller) !u8 {
     const arena = init.arena.allocator();
     const io = init.io;
     const environ = init.environ_map;
@@ -27,7 +28,7 @@ pub fn launch(init: std.process.Init, sandbox_env: SandboxEnv, user_args: []cons
     const session = std.c.getpid();
     const started = std.Io.Clock.awake.now(io);
     const tag = try std.fmt.allocPrint(arena, "confine-{d}", .{session});
-    log.info("session {d}: env {s}, preset {s}, cwd {s}", .{ session, sandbox_env.root.path, preset.name, env.cwd });
+    log.info("session {d}: env {s}, preset {s}, cwd {s}", .{ session, sandbox_env.root.path, preset.name, caller.cwd });
 
     const command = resolveCommand(arena, sandbox_env.bin, manifest.shell, user_args) catch |err| {
         log.err("command '{s}' is not a program of the env", .{user_args[0]});
@@ -35,36 +36,51 @@ pub fn launch(init: std.process.Init, sandbox_env: SandboxEnv, user_args: []cons
     };
 
     var dir_buf: [std.fs.max_name_bytes]u8 = undefined;
-    const dir_path = try broker.sessionDirPath(&dir_buf, env.home, session);
+    const dir_path = try broker.sessionDirPath(&dir_buf, caller.home, session);
     try broker.createSocketDir(io, dir_path);
     defer broker.removeSessionDir(io, dir_path) catch |err| log.warn("session cleanup failed: {t}", .{err});
 
-    const adapter_pipes = try materializeAdapters(arena, io, env.home, dir_path, manifest.adapters);
+    const adapter_pipes = try materializeAdapters(arena, io, caller.home, dir_path, manifest.adapters);
 
-    var running = try startGateway(arena, io, manifest.gateway, environ, env.home, dir_path);
+    var running = try startGateway(arena, io, manifest.gateway, environ, caller.home, dir_path);
     defer if (running) |*r| r.stop(io);
 
-    var proxy_server = try proxy.listen(io, 0);
-    const proxy_port = proxy_server.socket.address.getPort();
-    log.info("proxy listening on 127.0.0.1:{d}", .{proxy_port});
+    const allowlist = try arena.create(Allowlist);
+    allowlist.* = try buildAllowlist(arena, io, init.gpa, manifest, caller);
+
+    const proxy_server = try arena.create(std.Io.net.Server);
+    proxy_server.* = try proxy.listen(io, 0);
+    log.info("proxy listening on 127.0.0.1:{d}", .{proxy_server.socket.address.getPort()});
 
     var sock_buf: [std.fs.max_name_bytes]u8 = undefined;
     const sock_path = try std.fmt.bufPrintZ(&sock_buf, "{s}/broker.sock", .{dir_path});
-    var server = try broker.listen(io, sock_path);
-    const ticket = broker.newTicket(io);
+    const server = try arena.create(std.Io.net.Server);
+    server.* = try broker.listen(io, sock_path);
+    const ticket = try arena.create([rpc.ticket_len]u8);
+    ticket.* = broker.newTicket(io);
 
-    const profile_z = try finalProfile(arena, profile, proxy_port, running, tag);
-    const envp = try sandboxEnviron(arena, environ, preset, sandbox_env.bin, manifest.shell, sock_path, &ticket, proxy_port, running);
-    const parameters = profileParameters(env, sock_path);
+    const endpoints: Endpoints = .{
+        .broker_sock = sock_path,
+        .ticket = ticket,
+        .proxy_port = proxy_server.socket.address.getPort(),
+        .gateway = running,
+    };
+    const sandboxed: Sandboxed = .{
+        .profile = try finalProfile(arena, profile, endpoints, tag),
+        .parameters = profileParameters(caller, sock_path),
+        .command = command,
+        .envp = try sandboxEnviron(arena, environ, sandbox_env, endpoints),
+    };
 
-    const ctx: rpc.Context = .{ .ticket = &ticket, .registry = .{ .capabilities = try registry.parseAdapters(arena, manifest.adapters, adapter_pipes, dir_path) }, .environ = environ };
+    const ctx = try arena.create(rpc.Context);
+    ctx.* = .{ .ticket = ticket, .registry = .{ .capabilities = try registry.parseAdapters(arena, manifest.adapters, adapter_pipes, dir_path) }, .environ = environ };
 
-    const pid = try spawnSandboxed(profile_z, &parameters, command.path, command.argv, envp);
+    const pid = try sandboxed.spawn();
 
-    const thread = try std.Thread.spawn(.{}, broker.serveLoop, .{ io, init.gpa, &server, &ctx });
+    const thread = try std.Thread.spawn(.{}, broker.serveLoop, .{ io, init.gpa, server, ctx });
     thread.detach();
 
-    const proxy_thread = try std.Thread.spawn(.{}, serveProxy, .{ io, &proxy_server, manifest.network.allow });
+    const proxy_thread = try std.Thread.spawn(.{}, serveProxy, .{ io, proxy_server, allowlist });
     proxy_thread.detach();
 
     const status = waitAgent(pid) catch |err| {
@@ -142,16 +158,74 @@ fn writeSecretNames(sources: secret.Sources, w: *std.Io.Writer) std.Io.Writer.Er
     }
 }
 
-fn serveProxy(io: std.Io, server: *std.Io.net.Server, allow: []const []const u8) void {
-    proxy.serve(io, server, allow) catch |err| log.err("proxy stopped: {t}", .{err});
+fn serveProxy(io: std.Io, server: *std.Io.net.Server, allowlist: *Allowlist) void {
+    proxy.serve(io, server, allowlist) catch |err| log.err("proxy stopped: {t}", .{err});
 }
 
-fn finalProfile(arena: std.mem.Allocator, profile: sbpl.Profile, proxy_port: u16, running: ?gateway.Running, tag: []const u8) ![:0]u8 {
+fn buildAllowlist(arena: std.mem.Allocator, io: std.Io, gpa: std.mem.Allocator, manifest: Manifest, caller: Caller) !Allowlist {
+    const env_dir = try std.fs.path.join(arena, &.{ caller.home, ".confine", "envs", manifest.name });
+    const allow_file: Allowlist.AllowFile = .{ .path = try std.fs.path.join(arena, &.{ env_dir, "network.allow" }) };
+
+    var bad_line: usize = 0;
+    const remembered = allow_file.read(arena, io, &bad_line) catch |err| {
+        if (err == error.InvalidHost) {
+            log.err("{s}:{d} is not a host", .{ allow_file.path, bad_line });
+        } else {
+            log.err("could not read {s}: {t}", .{ allow_file.path, err });
+        }
+        return err;
+    };
+
+    var allowlist = Allowlist.init(gpa, try std.mem.concat(arena, []const u8, &.{ manifest.network.allow, remembered }));
+    if (try std.Io.File.stdin().isTty(io)) {
+        allowlist.asker = .{
+            .ask = askHost,
+            .prompt = .{ .env = manifest.name, .cwd = caller.cwd },
+            .allow_file = if (std.Io.Dir.cwd().access(io, env_dir, .{})) |_| allow_file else |_| null,
+        };
+    }
+    return allowlist;
+}
+
+const ask_timeout_seconds = 60;
+
+fn askHost(prompt: Allowlist.Prompt, host: []const u8, offer: Allowlist.Offer) Allowlist.Answer {
+    var header_buf: [512]u8 = undefined;
+    var message_buf: [std.fs.max_path_bytes + 512]u8 = undefined;
+    const header = std.fmt.bufPrint(&header_buf, "confine-{s} wants to connect to {s}", .{ prompt.env, host }) catch return .none;
+    const message = std.fmt.bufPrint(&message_buf, "The program in {s} asks to connect to {s} on port 443.", .{ prompt.cwd, host }) catch return .none;
+
+    return switch (macos.displayAlert(.{
+        .header = header,
+        .message = message,
+        .default_button = "Deny",
+        .alternate_button = "Allow Once",
+        .other_button = switch (offer) {
+            .once => null,
+            .once_or_always => "Always Allow",
+        },
+        .timeout_seconds = ask_timeout_seconds,
+    })) {
+        .default => .deny,
+        .alternate => .once,
+        .other => .always,
+        .none => .none,
+    };
+}
+
+const Endpoints = struct {
+    broker_sock: [:0]const u8,
+    ticket: *const [rpc.ticket_len]u8,
+    proxy_port: u16,
+    gateway: ?gateway.Running,
+};
+
+fn finalProfile(arena: std.mem.Allocator, profile: sbpl.Profile, endpoints: Endpoints, tag: []const u8) ![:0]u8 {
     const proxy_rules = try arena.dupe(sbpl.Rule, &.{
         sbpl.Rule.deny(.network_outbound, .{ .remote_ip = "*:*" }),
-        sbpl.Rule.allow(.network_outbound, .{ .remote_tcp = try std.fmt.allocPrint(arena, "localhost:{d}", .{proxy_port}) }),
+        sbpl.Rule.allow(.network_outbound, .{ .remote_tcp = try std.fmt.allocPrint(arena, "localhost:{d}", .{endpoints.proxy_port}) }),
     });
-    const gateway_rules: []const sbpl.Rule = if (running) |r| try arena.dupe(sbpl.Rule, &.{
+    const gateway_rules: []const sbpl.Rule = if (endpoints.gateway) |r| try arena.dupe(sbpl.Rule, &.{
         sbpl.Rule.allow(.network_outbound, .{ .remote_tcp = try std.fmt.allocPrint(arena, "localhost:{d}", .{r.port}) }),
     }) else &.{};
 
@@ -172,7 +246,8 @@ test "finalProfile lets the program reach the proxy and the gateway, and nothing
 
     const preset: sbpl.Profile = .{ .rules = &.{sbpl.Rule.allow(.network_outbound, .{ .remote_tcp = "*:443" })} };
     const running: gateway.Running = .{ .name = "anthropic", .port = 4712, .url = "http://127.0.0.1:4712", .child = undefined };
-    const written = try finalProfile(arena_state.allocator(), preset, 4711, running, "confine-1");
+    const endpoints: Endpoints = .{ .broker_sock = "/tmp/broker.sock", .ticket = "a" ** rpc.ticket_len, .proxy_port = 4711, .gateway = running };
+    const written = try finalProfile(arena_state.allocator(), preset, endpoints, "confine-1");
 
     const preset_allow = std.mem.indexOf(u8, written, "(allow network-outbound (remote tcp \"*:443\"))").?;
     const deny = std.mem.indexOf(u8, written, "(deny network-outbound (remote ip \"*:*\")").?;
@@ -230,52 +305,61 @@ test "resolveCommand refuses a path or an empty name" {
     try std.testing.expectError(error.CommandNotInEnv, resolveCommand(arena_state.allocator(), "/env/sandbox/bin", "/bin/sh", &.{""}));
 }
 
-fn sandboxEnviron(arena: std.mem.Allocator, environ: *const std.process.Environ.Map, preset: Preset, bin_dir: []const u8, shell: []const u8, sock_path: []const u8, ticket: []const u8, proxy_port: u16, running: ?gateway.Running) !Argv {
+const gateway_hosts = "127.0.0.1,localhost";
+
+fn sandboxEnviron(arena: std.mem.Allocator, environ: *const std.process.Environ.Map, sandbox_env: SandboxEnv, endpoints: Endpoints) !Argv {
+    const preset = sandbox_env.manifest.preset;
     var map = std.process.Environ.Map.init(arena);
     for (preset.env) |name| {
         if (environ.get(name)) |value| try map.put(name, value);
     }
     for (preset.setEnv.map.keys(), preset.setEnv.map.values()) |name, value| try map.put(name, value);
-    try map.put("PATH", bin_dir);
-    try map.put("SHELL", shell);
-    try map.put("BROKER_SOCK", sock_path);
-    try map.put("BROKER_TICKET", ticket);
-    const proxy_url = try std.fmt.allocPrint(arena, "http://127.0.0.1:{d}", .{proxy_port});
+    try map.put("PATH", sandbox_env.bin);
+    try map.put("SHELL", sandbox_env.manifest.shell);
+    try map.put("BROKER_SOCK", endpoints.broker_sock);
+    try map.put("BROKER_TICKET", endpoints.ticket);
+    const proxy_url = try std.fmt.allocPrint(arena, "http://127.0.0.1:{d}", .{endpoints.proxy_port});
     for ([_][]const u8{ "HTTPS_PROXY", "https_proxy" }) |name| try map.put(name, proxy_url);
-    // The gateway is reached directly, not through the proxy.
-    for ([_][]const u8{ "NO_PROXY", "no_proxy" }) |name| try map.put(name, "127.0.0.1,localhost");
-    if (running) |r| for (try gateway.environFor(arena, preset.gatewayEnv, r)) |entry| try map.put(entry.name, entry.value);
+    for ([_][]const u8{ "NO_PROXY", "no_proxy" }) |name| try map.put(name, gateway_hosts);
+    if (endpoints.gateway) |r| for (try gateway.environFor(arena, preset.gatewayEnv, r)) |entry| try map.put(entry.name, entry.value);
     return (try map.createPosixBlock(arena, .{})).slice;
 }
 
-fn profileParameters(env: Env, sock_path: [:0]const u8) Parameters {
+fn profileParameters(caller: Caller, sock_path: [:0]const u8) Parameters {
     return .{
-        "CWD",         env.cwd.ptr,
-        "HOME",        env.home.ptr,
-        "TMPDIR",      env.tmpdir.ptr,
+        "CWD",         caller.cwd.ptr,
+        "HOME",        caller.home.ptr,
+        "TMPDIR",      caller.tmpdir.ptr,
         "BROKER_SOCK", sock_path.ptr,
     };
 }
 
-fn spawnSandboxed(profile: [:0]const u8, parameters: *const Parameters, path: [:0]const u8, argv: Argv, envp: Argv) !std.c.pid_t {
-    const pid = std.c.fork();
-    if (pid == -1) return error.ForkFailed;
-    if (pid != 0) return pid;
+const Sandboxed = struct {
+    profile: [:0]const u8,
+    parameters: Parameters,
+    command: Command,
+    envp: Argv,
 
-    var errbuf: ?[*:0]u8 = null;
-    const rc = macos.sandbox_init_with_parameters(profile.ptr, 0, parameters, &errbuf);
-    defer if (errbuf) |buf| macos.sandbox_free_error(buf);
+    fn spawn(self: *const Sandboxed) !std.c.pid_t {
+        const pid = std.c.fork();
+        if (pid == -1) return error.ForkFailed;
+        if (pid != 0) return pid;
 
-    if (rc != 0) {
-        if (errbuf) |buf| {
-            const msg = std.mem.span(buf);
-            _ = std.c.write(2, "sandbox initialization failed: ", 31);
-            _ = std.c.write(2, msg.ptr, msg.len);
-            _ = std.c.write(2, "\n", 1);
+        var errbuf: ?[*:0]u8 = null;
+        const rc = macos.sandbox_init_with_parameters(self.profile.ptr, 0, &self.parameters, &errbuf);
+        defer if (errbuf) |buf| macos.sandbox_free_error(buf);
+
+        if (rc != 0) {
+            if (errbuf) |buf| {
+                const msg = std.mem.span(buf);
+                _ = std.c.write(2, "sandbox initialization failed: ", 31);
+                _ = std.c.write(2, msg.ptr, msg.len);
+                _ = std.c.write(2, "\n", 1);
+            }
+            std.c._exit(1);
         }
-        std.c._exit(1);
-    }
 
-    _ = std.c.execve(path.ptr, argv.ptr, envp.ptr);
-    std.c._exit(127);
-}
+        _ = std.c.execve(self.command.path.ptr, self.command.argv.ptr, self.envp.ptr);
+        std.c._exit(127);
+    }
+};

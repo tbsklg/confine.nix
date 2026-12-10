@@ -7,36 +7,36 @@ Run a command-line program on macOS with only the access you grant it.
 ```sh
 $ confine-blog ls ~/.ssh
 ls: cannot open directory '/Users/you/.ssh': Operation not permitted
-$ confine-blog touch notes.txt  # the project is open to it
+$ confine-blog touch notes.txt
 ```
 
-By default it can read and write the project, except dot paths like `.git`, and nothing else in your home. You grant more in `confine.toml`: packages, paths, the API it may reach. A Seatbelt profile denies everything else, and API keys and tool logins stay outside the sandbox. Apple Silicon only. Not a complete isolation boundary: see [Security limits](docs/README.md#security-limits).
+- It reads and writes the project. Dot paths like `.git` are read-only.
+- It connects only to the hosts you allow.
+- API keys and tool logins stay outside the sandbox.
+
+Apple Silicon only. Not a complete isolation boundary: see [Security limits](docs/README.md#security-limits).
 
 ## Install
 
 You need [Nix](https://nixos.org/download) with flakes.
 
 ```sh
-nix profile add github:tbsklg/confine.nix/stable    # older Nix: nix profile install
+nix profile add github:tbsklg/confine.nix/stable
 confine init blog
 cd ~/code/blog && confine-blog
 ```
 
-## Grant access
+## Commands
 
-```toml
-packages = ["gnumake"]     # in ~/.confine/envs/blog/confine.toml
-```
-
-Then `confine apply blog`. For a coding agent, see [Reach an API](docs/README.md#reach-an-api).
+| Command | Description |
+|---|---|
+| `confine init <name>` | Create an env in `~/.confine/envs/<name>/` |
+| `confine apply <name>` | Install the env as its `confine.toml` says |
+| `confine update <name>` | Pull newer confine and ports |
+| `confine-<name> [command]` | Run a command in the sandbox |
 
 ## Documentation
 
-- [Using confine](docs/README.md): set up, reach an API, give the program tools, update, security limits, troubleshooting
-- Reference, also as `man confine`: [confine.toml](docs/confine.toml.md), [confine](docs/confine.md), [confine-client](docs/confine-client.md), [debug log](docs/logging.md)
-- [confine in Nix](docs/nix.md): your own presets, gateways and catalogs
-- [Release notes](docs/release-notes/README.md)
-- [Architecture decisions](docs/adr/README.md)
-- [Development](docs/development.md)
-
-Presets, gateways and adapters come from [confine-ports](https://github.com/tbsklg/confine-ports).
+- [Using confine](docs/README.md)
+- [confine.toml](docs/confine.toml.md), [confine](docs/confine.md), [confine-client](docs/confine-client.md), also as `man confine`
+- [Release notes](docs/release-notes/README.md), [Architecture decisions](docs/adr/README.md), [Development](docs/development.md)

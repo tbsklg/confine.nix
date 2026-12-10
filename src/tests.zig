@@ -6,7 +6,7 @@ test {
     _ = @import("init.zig");
     _ = @import("update.zig");
     _ = @import("launch.zig");
-    _ = @import("env/env.zig");
+    _ = @import("caller.zig");
     _ = @import("macos.zig");
     _ = @import("secret.zig");
     _ = @import("broker/server.zig");
@@ -20,4 +20,5 @@ test {
     _ = @import("env/sandbox_env.zig");
     _ = @import("log.zig");
     _ = @import("proxy/server.zig");
+    _ = @import("proxy/allowlist.zig");
 }

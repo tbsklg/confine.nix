@@ -32,6 +32,7 @@ let
       closure = pkgs.closureInfo { rootPaths = [ bin pkgs.bashInteractive ]; };
 
       manifest = {
+        inherit (cfg) name;
         preset = {
           inherit (preset) name env;
           setEnv = preset.setEnv pkgs;

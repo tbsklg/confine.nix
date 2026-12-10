@@ -8,7 +8,7 @@ const init_mod = @import("init.zig");
 const update_mod = @import("update.zig");
 const log = @import("log.zig");
 
-const Env = @import("env/env.zig");
+const Caller = @import("caller.zig");
 const SandboxEnv = @import("env/sandbox_env.zig");
 
 pub const std_options: std.Options = .{
@@ -37,9 +37,12 @@ pub fn main(init: std.process.Init) !void {
         .launch => |launch| launch.env,
         .config => |env_path| env_path,
         .secret => |service| return storeSecret(arena, io, envMap, service),
-        .init => |name| return init_mod.run(arena, io, envMap, name),
-        .update => |update| return if (update.check) update_mod.check(arena, io, envMap, update.name) else update_mod.run(arena, io, envMap, update.name),
-        .apply => |name| return update_mod.apply(arena, io, envMap, name),
+        .init => |name| return init_mod.run(arena, io, envMap, .parseOrFail(name)),
+        .update => |update| return switch (update.mode) {
+            .install => update_mod.run(arena, io, envMap, .parseOrFail(update.name)),
+            .check => update_mod.check(arena, io, envMap, .parseOrFail(update.name)),
+        },
+        .apply => |name| return update_mod.apply(arena, io, envMap, .parseOrFail(name)),
     };
     const sandbox_env = SandboxEnv.load(arena, io, env_path) catch |err| {
         std.debug.print("confine: --env '{s}' is not a sandbox env built by confine.lib.mkSandboxEnv: {t}\n", .{ env_path, err });
@@ -52,10 +55,10 @@ pub fn main(init: std.process.Init) !void {
         .secret, .init, .update, .apply => unreachable,
     };
 
-    const env = try Env.init(arena, io, envMap);
-    const profile = try profile_mod.buildProfile(arena, sandbox_env.manifest.preset.profile, env, sandbox_env.manifest.filesystem, sandbox_env.closure);
+    const caller = try Caller.init(arena, io, envMap);
+    const profile = try profile_mod.buildProfile(arena, sandbox_env.manifest.preset.profile, caller, sandbox_env.manifest.filesystem, sandbox_env.closure);
 
-    std.process.exit(try launch_mod.launch(init, sandbox_env, launch.args, profile, env));
+    std.process.exit(try launch_mod.launch(init, sandbox_env, launch.args, profile, caller));
 }
 
 fn storeSecret(arena: std.mem.Allocator, io: std.Io, envMap: *std.process.Environ.Map, service: []const u8) !void {
