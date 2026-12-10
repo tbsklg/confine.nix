@@ -1,5 +1,5 @@
 const std = @import("std");
-const Firewall = @import("firewall.zig");
+const Allowlist = @import("allowlist.zig");
 
 pub fn listen(io: std.Io, port: u16) !std.Io.net.Server {
     const address = try std.Io.net.IpAddress.parseIp4("127.0.0.1", port);
@@ -14,7 +14,7 @@ const log = std.log.scoped(.proxy);
 
 const accept_retry_delay: std.Io.Duration = .fromMilliseconds(100);
 
-pub fn serve(io: std.Io, server: *std.Io.net.Server, firewall: *Firewall) !void {
+pub fn serve(io: std.Io, server: *std.Io.net.Server, allowlist: *Allowlist) !void {
     var tunnels: std.Io.Group = .init;
     defer tunnels.cancel(io);
 
@@ -27,7 +27,7 @@ pub fn serve(io: std.Io, server: *std.Io.net.Server, firewall: *Firewall) !void 
                 continue;
             },
         };
-        tunnels.concurrent(io, tunnel, .{ io, conn, firewall }) catch |err| {
+        tunnels.concurrent(io, tunnel, .{ io, conn, allowlist }) catch |err| {
             log.warn("{t}", .{err});
             conn.close(io);
         };
@@ -37,7 +37,7 @@ pub fn serve(io: std.Io, server: *std.Io.net.Server, firewall: *Firewall) !void 
 const max_head_len = 8 * 1024;
 const head_timeout: std.Io.Duration = .fromSeconds(10);
 
-fn tunnel(io: std.Io, conn: std.Io.net.Stream, firewall: *Firewall) void {
+fn tunnel(io: std.Io, conn: std.Io.net.Stream, allowlist: *Allowlist) void {
     defer conn.close(io);
     const started = std.Io.Clock.awake.now(io);
 
@@ -76,7 +76,7 @@ fn tunnel(io: std.Io, conn: std.Io.net.Stream, firewall: *Firewall) void {
     const target: Target = .{ .host = host_buf[0..parsed.host.len], .port = parsed.port };
     @memcpy(host_buf[0..parsed.host.len], parsed.host);
 
-    const verdict = firewall.decide(io, target.host, target.port);
+    const verdict = allowlist.decide(io, target.host, target.port);
     const refusal: ?[]const u8 = switch (verdict) {
         .listed, .once, .always => null,
         .denied => "denied",

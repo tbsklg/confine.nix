@@ -6,7 +6,7 @@ const rpc = @import("broker/rpc.zig");
 const registry = @import("broker/registry.zig");
 const gateway = @import("gateway.zig");
 const proxy = @import("proxy/server.zig");
-const Firewall = @import("proxy/firewall.zig");
+const Allowlist = @import("proxy/allowlist.zig");
 const secret = @import("secret.zig");
 
 const Env = @import("env/env.zig");
@@ -46,7 +46,7 @@ pub fn launch(init: std.process.Init, sandbox_env: SandboxEnv, user_args: []cons
     var running = try startGateway(arena, io, manifest.gateway, environ, env.home, dir_path);
     defer if (running) |*r| r.stop(io);
 
-    var firewall = try buildFirewall(arena, io, init.gpa, manifest, env);
+    var allowlist = try buildAllowlist(arena, io, init.gpa, manifest, env);
 
     var proxy_server = try proxy.listen(io, 0);
     const proxy_port = proxy_server.socket.address.getPort();
@@ -68,7 +68,7 @@ pub fn launch(init: std.process.Init, sandbox_env: SandboxEnv, user_args: []cons
     const thread = try std.Thread.spawn(.{}, broker.serveLoop, .{ io, init.gpa, &server, &ctx });
     thread.detach();
 
-    const proxy_thread = try std.Thread.spawn(.{}, serveProxy, .{ io, &proxy_server, &firewall });
+    const proxy_thread = try std.Thread.spawn(.{}, serveProxy, .{ io, &proxy_server, &allowlist });
     proxy_thread.detach();
 
     const status = waitAgent(pid) catch |err| {
@@ -146,16 +146,16 @@ fn writeSecretNames(sources: secret.Sources, w: *std.Io.Writer) std.Io.Writer.Er
     }
 }
 
-fn serveProxy(io: std.Io, server: *std.Io.net.Server, firewall: *Firewall) void {
-    proxy.serve(io, server, firewall) catch |err| log.err("proxy stopped: {t}", .{err});
+fn serveProxy(io: std.Io, server: *std.Io.net.Server, allowlist: *Allowlist) void {
+    proxy.serve(io, server, allowlist) catch |err| log.err("proxy stopped: {t}", .{err});
 }
 
-fn buildFirewall(arena: std.mem.Allocator, io: std.Io, gpa: std.mem.Allocator, manifest: Manifest, env: Env) !Firewall {
+fn buildAllowlist(arena: std.mem.Allocator, io: std.Io, gpa: std.mem.Allocator, manifest: Manifest, env: Env) !Allowlist {
     const env_dir = try std.fs.path.join(arena, &.{ env.home, ".confine", "envs", manifest.name });
     const allow_path = try std.fs.path.join(arena, &.{ env_dir, "network.allow" });
 
     var bad_line: usize = 0;
-    const remembered = Firewall.readAllowFile(arena, io, allow_path, &bad_line) catch |err| {
+    const remembered = Allowlist.readAllowFile(arena, io, allow_path, &bad_line) catch |err| {
         if (err == error.InvalidHost) {
             log.err("{s}:{d} is not a host", .{ allow_path, bad_line });
         } else {
@@ -164,20 +164,20 @@ fn buildFirewall(arena: std.mem.Allocator, io: std.Io, gpa: std.mem.Allocator, m
         return err;
     };
 
-    var firewall = Firewall.init(gpa, try std.mem.concat(arena, []const u8, &.{ manifest.network.allow, remembered }));
+    var allowlist = Allowlist.init(gpa, try std.mem.concat(arena, []const u8, &.{ manifest.network.allow, remembered }));
     if (try std.Io.File.stdin().isTty(io)) {
-        firewall.ask = askHost;
-        firewall.prompt = .{ .env = manifest.name, .cwd = env.cwd };
+        allowlist.ask = askHost;
+        allowlist.prompt = .{ .env = manifest.name, .cwd = env.cwd };
         if (std.Io.Dir.cwd().access(io, env_dir, .{})) |_| {
-            firewall.allow_file = allow_path;
+            allowlist.allow_file = allow_path;
         } else |_| {}
     }
-    return firewall;
+    return allowlist;
 }
 
 const ask_timeout_seconds = 60;
 
-fn askHost(prompt: Firewall.Prompt, host: []const u8, can_always: bool) Firewall.Answer {
+fn askHost(prompt: Allowlist.Prompt, host: []const u8, can_always: bool) Allowlist.Answer {
     var header_buf: [512]u8 = undefined;
     var message_buf: [std.fs.max_path_bytes + 512]u8 = undefined;
     const header = std.fmt.bufPrint(&header_buf, "confine-{s} wants to connect to {s}", .{ prompt.env, host }) catch return .none;

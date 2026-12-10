@@ -1,6 +1,6 @@
 const std = @import("std");
 
-const Firewall = @This();
+const Allowlist = @This();
 
 pub const allowed_port = 443;
 
@@ -27,7 +27,7 @@ asking: std.Io.Mutex = .init,
 
 const log = std.log.scoped(.proxy);
 
-pub fn decide(self: *Firewall, io: std.Io, host: []const u8, port: u16) Verdict {
+pub fn decide(self: *Allowlist, io: std.Io, host: []const u8, port: u16) Verdict {
     if (port != allowed_port) return .unlisted;
     if (allows(self.allow, host)) return .listed;
     const ask = self.ask orelse return .unlisted;
@@ -57,13 +57,13 @@ pub fn decide(self: *Firewall, io: std.Io, host: []const u8, port: u16) Verdict 
     return verdict;
 }
 
-fn remembered(self: *Firewall, io: std.Io, host: []const u8) ?Verdict {
+fn remembered(self: *Allowlist, io: std.Io, host: []const u8) ?Verdict {
     self.session_lock.lockUncancelable(io);
     defer self.session_lock.unlock(io);
     return self.session.get(host);
 }
 
-fn remember(self: *Firewall, io: std.Io, host: []const u8, verdict: Verdict) void {
+fn remember(self: *Allowlist, io: std.Io, host: []const u8, verdict: Verdict) void {
     self.session_lock.lockUncancelable(io);
     defer self.session_lock.unlock(io);
     const arena = self.arena.allocator();
@@ -144,11 +144,11 @@ pub fn appendAllowFile(io: std.Io, path: []const u8, host: []const u8) !void {
     try file.writePositionalAll(io, try std.fmt.bufPrint(&line_buf, "{s}\n", .{host}), end);
 }
 
-pub fn init(gpa: std.mem.Allocator, allow: []const []const u8) Firewall {
+pub fn init(gpa: std.mem.Allocator, allow: []const []const u8) Allowlist {
     return .{ .allow = allow, .arena = .init(gpa) };
 }
 
-pub fn deinit(self: *Firewall) void {
+pub fn deinit(self: *Allowlist) void {
     self.arena.deinit();
 }
 
@@ -186,45 +186,45 @@ fn answerWith(comptime answer: Answer) AskFn {
 }
 
 test "a listed host is never asked about, another port is refused" {
-    var firewall = init(std.testing.allocator, &.{"example.com"});
-    defer firewall.deinit();
-    firewall.ask = answerWith(.once);
+    var allowlist = init(std.testing.allocator, &.{"example.com"});
+    defer allowlist.deinit();
+    allowlist.ask = answerWith(.once);
     asked = 0;
 
-    try std.testing.expectEqual(.listed, firewall.decide(std.testing.io, "example.com", 443));
-    try std.testing.expectEqual(.unlisted, firewall.decide(std.testing.io, "example.org", 22));
+    try std.testing.expectEqual(.listed, allowlist.decide(std.testing.io, "example.com", 443));
+    try std.testing.expectEqual(.unlisted, allowlist.decide(std.testing.io, "example.org", 22));
     try std.testing.expectEqual(0, asked);
 }
 
 test "without asking, an unlisted host is refused" {
-    var firewall = init(std.testing.allocator, &.{});
-    defer firewall.deinit();
+    var allowlist = init(std.testing.allocator, &.{});
+    defer allowlist.deinit();
 
-    try std.testing.expectEqual(.unlisted, firewall.decide(std.testing.io, "example.org", 443));
+    try std.testing.expectEqual(.unlisted, allowlist.decide(std.testing.io, "example.org", 443));
 }
 
 test "a host is asked about once per session, whatever the answer" {
     inline for (.{ .{ Answer.once, Verdict.once }, .{ Answer.deny, Verdict.denied }, .{ Answer.none, Verdict.no_answer } }) |case| {
-        var firewall = init(std.testing.allocator, &.{});
-        defer firewall.deinit();
-        firewall.ask = answerWith(case[0]);
+        var allowlist = init(std.testing.allocator, &.{});
+        defer allowlist.deinit();
+        allowlist.ask = answerWith(case[0]);
         asked = 0;
 
-        try std.testing.expectEqual(case[1], firewall.decide(std.testing.io, "example.org", 443));
-        try std.testing.expectEqual(case[1], firewall.decide(std.testing.io, "Example.ORG", 443));
+        try std.testing.expectEqual(case[1], allowlist.decide(std.testing.io, "example.org", 443));
+        try std.testing.expectEqual(case[1], allowlist.decide(std.testing.io, "Example.ORG", 443));
         try std.testing.expectEqual(1, asked);
     }
 }
 
 test "a name that isn't a plain host is refused without asking" {
-    var firewall = init(std.testing.allocator, &.{});
-    defer firewall.deinit();
-    firewall.ask = answerWith(.once);
+    var allowlist = init(std.testing.allocator, &.{});
+    defer allowlist.deinit();
+    allowlist.ask = answerWith(.once);
     asked = 0;
 
-    try std.testing.expectEqual(.unlisted, firewall.decide(std.testing.io, "::1", 443));
-    try std.testing.expectEqual(.unlisted, firewall.decide(std.testing.io, "exa_mple.org", 443));
-    try std.testing.expectEqual(.unlisted, firewall.decide(std.testing.io, "example..org", 443));
+    try std.testing.expectEqual(.unlisted, allowlist.decide(std.testing.io, "::1", 443));
+    try std.testing.expectEqual(.unlisted, allowlist.decide(std.testing.io, "exa_mple.org", 443));
+    try std.testing.expectEqual(.unlisted, allowlist.decide(std.testing.io, "example..org", 443));
     try std.testing.expectEqual(0, asked);
 }
 
@@ -237,13 +237,13 @@ test "always allow appends the host to the allow file" {
     const dir = try tmp.dir.realPathFileAlloc(std.testing.io, ".", arena);
     const path = try std.fs.path.join(arena, &.{ dir, "network.allow" });
 
-    var firewall = init(std.testing.allocator, &.{});
-    defer firewall.deinit();
-    firewall.ask = answerWith(.always);
-    firewall.allow_file = path;
+    var allowlist = init(std.testing.allocator, &.{});
+    defer allowlist.deinit();
+    allowlist.ask = answerWith(.always);
+    allowlist.allow_file = path;
 
-    try std.testing.expectEqual(.always, firewall.decide(std.testing.io, "Example.org", 443));
-    try std.testing.expectEqual(.always, firewall.decide(std.testing.io, "registry.npmjs.org", 443));
+    try std.testing.expectEqual(.always, allowlist.decide(std.testing.io, "Example.org", 443));
+    try std.testing.expectEqual(.always, allowlist.decide(std.testing.io, "registry.npmjs.org", 443));
 
     var bad_line: usize = 0;
     const allow = try readAllowFile(arena, std.testing.io, path, &bad_line);
@@ -253,11 +253,11 @@ test "always allow appends the host to the allow file" {
 }
 
 test "always allow without an allow file allows once" {
-    var firewall = init(std.testing.allocator, &.{});
-    defer firewall.deinit();
-    firewall.ask = answerWith(.always);
+    var allowlist = init(std.testing.allocator, &.{});
+    defer allowlist.deinit();
+    allowlist.ask = answerWith(.always);
 
-    try std.testing.expectEqual(.once, firewall.decide(std.testing.io, "example.org", 443));
+    try std.testing.expectEqual(.once, allowlist.decide(std.testing.io, "example.org", 443));
 }
 
 test "a missing allow file is empty" {
