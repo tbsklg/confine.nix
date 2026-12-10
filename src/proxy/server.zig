@@ -39,85 +39,112 @@ const head_timeout: std.Io.Duration = .fromSeconds(10);
 
 fn tunnel(io: std.Io, conn: std.Io.net.Stream, allowlist: *Allowlist) void {
     defer conn.close(io);
-    const started = std.Io.Clock.awake.now(io);
 
     var reader_buf: [max_head_len]u8 = undefined;
     var writer_buf: [1024]u8 = undefined;
-
     var reader = conn.reader(io, &reader_buf);
     var writer = conn.writer(io, &writer_buf);
-
-    var watchdog = io.concurrent(hangUpAfter, .{ io, conn, head_timeout }) catch |err| {
-        log.warn("{t}", .{err});
-        return;
+    const client: Client = .{
+        .io = io,
+        .conn = conn,
+        .reader = &reader.interface,
+        .writer = &writer.interface,
+        .started = std.Io.Clock.awake.now(io),
     };
-    var http = std.http.Server.init(&reader.interface, &writer.interface);
-    const request = http.receiveHead();
-    watchdog.cancel(io);
 
-    const head = (request catch |err| {
-        if (err == error.HttpHeadersOversize) reply(&writer.interface, .request_header_fields_too_large);
-        log.info("no head: {t}, {d}ms", .{ err, elapsed(io, started) });
-        return;
-    }).head;
-
-    if (head.method != .CONNECT) {
-        reply(&writer.interface, .method_not_allowed);
-        log.info("{t} 405, {d}ms", .{ head.method, elapsed(io, started) });
-        return;
-    }
-
-    const parsed = parseTarget(head.target) catch |err| {
-        reply(&writer.interface, .bad_request);
-        log.info("CONNECT 400 {t}, {d}ms", .{ err, elapsed(io, started) });
-        return;
-    };
     var host_buf: [max_host_len]u8 = undefined;
-    const target: Target = .{ .host = host_buf[0..parsed.host.len], .port = parsed.port };
-    @memcpy(host_buf[0..parsed.host.len], parsed.host);
+    const target = client.receiveConnect(&host_buf) orelse return;
 
-    const verdict = allowlist.decide(io, target.host, target.port);
-    const refusal: ?[]const u8 = switch (verdict) {
-        .listed, .once, .always => null,
-        .denied => "denied",
-        .no_answer => "no answer",
-        .unlisted => "not in [network] allow",
-    };
-    if (refusal) |reason| {
-        reply(&writer.interface, .forbidden);
-        log.info("CONNECT {s}:{d} 403 {s}, {d}ms", .{ target.host, target.port, reason, elapsed(io, started) });
-        return;
-    }
-    const allowed: []const u8 = switch (verdict) {
-        .once => " allowed once",
-        .always => " allowed always",
-        else => "",
+    const allowed = switch (Admission.of(allowlist.decide(io, target.host, target.port))) {
+        .refused => |reason| return client.answer(.forbidden, "CONNECT {f} 403 {s}", .{ target, reason }),
+        .allowed => |how| how,
     };
 
-    const upstream = dial(io, target) catch |err| {
-        reply(&writer.interface, .bad_gateway);
-        log.info("CONNECT {s}:{d} 502 {t}, {d}ms", .{ target.host, target.port, err, elapsed(io, started) });
-        return;
-    };
+    const upstream = dial(io, target) catch |err|
+        return client.answer(.bad_gateway, "CONNECT {f} 502 {t}", .{ target, err });
     defer upstream.close(io);
-    reply(&writer.interface, .ok);
-    log.info("CONNECT {s}:{d} 200{s}, {d}ms", .{ target.host, target.port, allowed, elapsed(io, started) });
+    client.answer(.ok, "CONNECT {f} 200{s}", .{ target, allowed });
 
-    var upstream_reader_buf: [16 * 1024]u8 = undefined;
-    var upstream_writer_buf: [16 * 1024]u8 = undefined;
-
-    var upstream_reader = upstream.reader(io, &upstream_reader_buf);
-    var upstream_writer = upstream.writer(io, &upstream_writer_buf);
-
-    var sending = io.concurrent(pipe, .{ io, &reader.interface, &upstream_writer.interface, upstream }) catch |err| {
-        log.warn("{t}", .{err});
-        return;
-    };
-    const received = pipe(io, &upstream_reader.interface, &writer.interface, conn);
-    const sent = sending.await(io);
-
-    log.info("CONNECT {s}:{d} closed, sent {d}, received {d} bytes, {d}ms", .{ target.host, target.port, sent, received, elapsed(io, started) });
+    const bytes = client.relay(upstream) orelse return;
+    client.note("CONNECT {f} closed, sent {d}, received {d} bytes", .{ target, bytes.sent, bytes.received });
 }
+
+const Client = struct {
+    io: std.Io,
+    conn: std.Io.net.Stream,
+    reader: *std.Io.Reader,
+    writer: *std.Io.Writer,
+    started: std.Io.Timestamp,
+
+    fn receiveConnect(self: Client, host_buf: *[max_host_len]u8) ?Target {
+        var watchdog = self.io.concurrent(hangUpAfter, .{ self.io, self.conn, head_timeout }) catch |err| {
+            log.warn("{t}", .{err});
+            return null;
+        };
+        var http = std.http.Server.init(self.reader, self.writer);
+        const request = http.receiveHead();
+        watchdog.cancel(self.io);
+
+        const head = (request catch |err| {
+            if (err == error.HttpHeadersOversize) reply(self.writer, .request_header_fields_too_large);
+            self.note("no head: {t}", .{err});
+            return null;
+        }).head;
+
+        if (head.method != .CONNECT) {
+            self.answer(.method_not_allowed, "{t} 405", .{head.method});
+            return null;
+        }
+
+        const target = parseTarget(head.target) catch |err| {
+            self.answer(.bad_request, "CONNECT 400 {t}", .{err});
+            return null;
+        };
+        return target.copyTo(host_buf);
+    }
+
+    fn relay(self: Client, upstream: std.Io.net.Stream) ?Bytes {
+        var reader_buf: [16 * 1024]u8 = undefined;
+        var writer_buf: [16 * 1024]u8 = undefined;
+        var upstream_reader = upstream.reader(self.io, &reader_buf);
+        var upstream_writer = upstream.writer(self.io, &writer_buf);
+
+        var sending = self.io.concurrent(pipe, .{ self.io, self.reader, &upstream_writer.interface, upstream }) catch |err| {
+            log.warn("{t}", .{err});
+            return null;
+        };
+        const received = pipe(self.io, &upstream_reader.interface, self.writer, self.conn);
+        const sent = sending.await(self.io);
+        return .{ .sent = sent, .received = received };
+    }
+
+    fn answer(self: Client, status: std.http.Status, comptime fmt: []const u8, args: anytype) void {
+        reply(self.writer, status);
+        self.note(fmt, args);
+    }
+
+    fn note(self: Client, comptime fmt: []const u8, args: anytype) void {
+        log.info(fmt ++ ", {d}ms", args ++ .{self.started.untilNow(self.io, .awake).toMilliseconds()});
+    }
+};
+
+const Admission = union(enum) {
+    allowed: []const u8,
+    refused: []const u8,
+
+    fn of(verdict: Allowlist.Verdict) Admission {
+        return switch (verdict) {
+            .listed => .{ .allowed = "" },
+            .once => .{ .allowed = " allowed once" },
+            .always => .{ .allowed = " allowed always" },
+            .denied => .{ .refused = "denied" },
+            .no_answer => .{ .refused = "no answer" },
+            .unlisted => .{ .refused = "not in [network] allow" },
+        };
+    }
+};
+
+const Bytes = struct { sent: usize, received: usize };
 
 fn hangUpAfter(io: std.Io, conn: std.Io.net.Stream, duration: std.Io.Duration) void {
     io.sleep(duration, .awake) catch return;
@@ -131,10 +158,6 @@ fn reply(w: *std.Io.Writer, status: std.http.Status) void {
         w.print("HTTP/1.1 {d} {s}\r\nconnection: close\r\ncontent-length: 0\r\n\r\n", .{ @intFromEnum(status), status.phrase() orelse "" });
     written catch return;
     w.flush() catch {};
-}
-
-fn elapsed(io: std.Io, started: std.Io.Timestamp) i64 {
-    return started.untilNow(io, .awake).toMilliseconds();
 }
 
 fn pipe(io: std.Io, from: *std.Io.Reader, to: *std.Io.Writer, to_stream: std.Io.net.Stream) usize {
@@ -160,6 +183,16 @@ const max_host_len = 255;
 pub const Target = struct {
     host: []const u8,
     port: u16,
+
+    fn copyTo(self: Target, host_buf: *[max_host_len]u8) Target {
+        const host = host_buf[0..self.host.len];
+        @memcpy(host, self.host);
+        return .{ .host = host, .port = self.port };
+    }
+
+    pub fn format(self: Target, w: *std.Io.Writer) std.Io.Writer.Error!void {
+        try w.print("{s}:{d}", .{ self.host, self.port });
+    }
 };
 
 pub fn parseTarget(target: []const u8) !Target {
