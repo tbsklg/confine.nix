@@ -58,13 +58,13 @@ pub const Response = enum { default, alternate, other, none };
 
 pub fn displayAlert(alert: Alert) Response {
     const header = cfString(alert.header) orelse return .none;
-    defer CFRelease(header.?);
+    defer CFRelease(header);
     const message = cfString(alert.message) orelse return .none;
-    defer CFRelease(message.?);
+    defer CFRelease(message);
     const default_button = cfString(alert.default_button) orelse return .none;
-    defer CFRelease(default_button.?);
+    defer CFRelease(default_button);
     const alternate_button = cfString(alert.alternate_button) orelse return .none;
-    defer CFRelease(alternate_button.?);
+    defer CFRelease(alternate_button);
     const other_button: CFStringRef = if (alert.other_button) |title| cfString(title) orelse return .none else null;
     defer if (other_button) |b| CFRelease(b);
 
@@ -79,10 +79,8 @@ pub fn displayAlert(alert: Alert) Response {
     };
 }
 
-fn cfString(text: []const u8) ?CFStringRef {
-    const string = CFStringCreateWithBytes(null, text.ptr, @intCast(text.len), cf_string_encoding_utf8, 0);
-    if (string == null) return null;
-    return string;
+fn cfString(text: []const u8) CFStringRef {
+    return CFStringCreateWithBytes(null, text.ptr, @intCast(text.len), cf_string_encoding_utf8, 0);
 }
 
 const cs_darwin_user_temp_dir = 65537;

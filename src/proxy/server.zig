@@ -178,7 +178,7 @@ fn dial(io: std.Io, target: Target) !std.Io.net.Stream {
     return host.connect(io, target.port, .{ .mode = .stream });
 }
 
-const max_host_len = 255;
+const max_host_len = Allowlist.max_host_len;
 
 pub const Target = struct {
     host: []const u8,

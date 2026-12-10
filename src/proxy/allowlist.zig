@@ -110,7 +110,7 @@ fn matches(entry: []const u8, host: []const u8) bool {
     return std.ascii.eqlIgnoreCase(host, entry);
 }
 
-const max_host_len = 255;
+pub const max_host_len = 255;
 
 fn plainHost(buf: *[max_host_len]u8, host: []const u8) ?[]const u8 {
     if (host.len == 0 or host.len > buf.len) return null;
