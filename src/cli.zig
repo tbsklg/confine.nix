@@ -11,7 +11,9 @@ pub const Command = union(enum) {
 
 pub const Update = struct {
     name: []const u8,
-    check: bool = false,
+    mode: Mode = .install,
+
+    pub const Mode = enum { install, check };
 };
 
 pub const Launch = struct {
@@ -34,8 +36,8 @@ pub fn parseArgs(args: []const [:0]const u8) !Command {
         var update: Update = .{ .name = @import("init.zig").default_name };
         var named = false;
         for (args[2..]) |arg| {
-            if (std.mem.eql(u8, arg, "--check") and !update.check) {
-                update.check = true;
+            if (std.mem.eql(u8, arg, "--check") and update.mode == .install) {
+                update.mode = .check;
             } else if (!named and arg.len > 0 and arg[0] != '-') {
                 update.name = arg;
                 named = true;
@@ -105,7 +107,7 @@ test "returns update --check with its name" {
     const args = [_][:0]const u8{ "confine", "update", "--check", "work" };
 
     const update = (try parseArgs(&args)).update;
-    try std.testing.expect(update.check);
+    try std.testing.expectEqual(.check, update.mode);
     try std.testing.expectEqualStrings("work", update.name);
 }
 

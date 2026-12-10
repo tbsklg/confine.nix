@@ -3,8 +3,25 @@ const template = @import("template");
 
 pub const default_name = "dev";
 
-pub fn run(arena: std.mem.Allocator, io: std.Io, environ: *std.process.Environ.Map, name: []const u8) !void {
-    if (!validName(name)) fail("'{s}' is not an env name: use a-z, 0-9 and -", .{name});
+pub const EnvName = struct {
+    text: []const u8,
+
+    pub fn parse(text: []const u8) error{InvalidEnvName}!EnvName {
+        if (text.len == 0 or text[0] == '-') return error.InvalidEnvName;
+        for (text) |c| switch (c) {
+            'a'...'z', '0'...'9', '-' => {},
+            else => return error.InvalidEnvName,
+        };
+        return .{ .text = text };
+    }
+
+    pub fn parseOrFail(text: []const u8) EnvName {
+        return parse(text) catch fail("'{s}' is not an env name: use a-z, 0-9 and -", .{text});
+    }
+};
+
+pub fn run(arena: std.mem.Allocator, io: std.Io, environ: *std.process.Environ.Map, env_name: EnvName) !void {
+    const name = env_name.text;
     const home = environ.get("HOME") orelse return error.NoHome;
     const envs = try std.fs.path.join(arena, &.{ home, ".confine", "envs" });
     const path = try std.fs.path.join(arena, &.{ envs, name });
@@ -72,25 +89,16 @@ fn configFor(arena: std.mem.Allocator, name: []const u8) ![]const u8 {
     return std.mem.replaceOwned(u8, arena, template.config, line, try std.fmt.allocPrint(arena, "name = \"{s}\"", .{name}));
 }
 
-pub fn validName(name: []const u8) bool {
-    if (name.len == 0 or name[0] == '-') return false;
-    for (name) |c| switch (c) {
-        'a'...'z', '0'...'9', '-' => {},
-        else => return false,
-    };
-    return true;
-}
-
 test "accepts lowercase names with digits and dashes" {
-    try std.testing.expect(validName("dev"));
-    try std.testing.expect(validName("work-2"));
+    try std.testing.expectEqualStrings("dev", (try EnvName.parse("dev")).text);
+    try std.testing.expectEqualStrings("work-2", (try EnvName.parse("work-2")).text);
 }
 
 test "rejects names that are not a plain launcher suffix" {
-    try std.testing.expect(!validName(""));
-    try std.testing.expect(!validName("-dev"));
-    try std.testing.expect(!validName("../dev"));
-    try std.testing.expect(!validName("Dev"));
+    try std.testing.expectError(error.InvalidEnvName, EnvName.parse(""));
+    try std.testing.expectError(error.InvalidEnvName, EnvName.parse("-dev"));
+    try std.testing.expectError(error.InvalidEnvName, EnvName.parse("../dev"));
+    try std.testing.expectError(error.InvalidEnvName, EnvName.parse("Dev"));
 }
 
 test "sets the env name in the template config" {

@@ -5,7 +5,8 @@ const fail = init.fail;
 
 pub const release_notes = "https://tbsklg.github.io/confine.nix/release-notes/";
 
-pub fn run(arena: std.mem.Allocator, io: std.Io, environ: *std.process.Environ.Map, name: []const u8) !void {
+pub fn run(arena: std.mem.Allocator, io: std.Io, environ: *std.process.Environ.Map, env_name: init.EnvName) !void {
+    const name = env_name.text;
     var dir = try openEnv(arena, io, environ, name);
     defer dir.close(io);
 
@@ -32,7 +33,8 @@ pub fn run(arena: std.mem.Allocator, io: std.Io, environ: *std.process.Environ.M
     std.debug.print("Release notes: {s}\n", .{release_notes});
 }
 
-pub fn check(arena: std.mem.Allocator, io: std.Io, environ: *std.process.Environ.Map, name: []const u8) !void {
+pub fn check(arena: std.mem.Allocator, io: std.Io, environ: *std.process.Environ.Map, env_name: init.EnvName) !void {
+    const name = env_name.text;
     var dir = try openEnv(arena, io, environ, name);
     defer dir.close(io);
 
@@ -51,7 +53,8 @@ pub fn check(arena: std.mem.Allocator, io: std.Io, environ: *std.process.Environ
     printChanges(arena, io, changed);
 }
 
-pub fn apply(arena: std.mem.Allocator, io: std.Io, environ: *std.process.Environ.Map, name: []const u8) !void {
+pub fn apply(arena: std.mem.Allocator, io: std.Io, environ: *std.process.Environ.Map, env_name: init.EnvName) !void {
+    const name = env_name.text;
     var dir = try openEnv(arena, io, environ, name);
     defer dir.close(io);
 
@@ -68,7 +71,6 @@ pub fn apply(arena: std.mem.Allocator, io: std.Io, environ: *std.process.Environ
 }
 
 fn openEnv(arena: std.mem.Allocator, io: std.Io, environ: *std.process.Environ.Map, name: []const u8) !std.Io.Dir {
-    if (!init.validName(name)) fail("'{s}' is not an env name: use a-z, 0-9 and -", .{name});
     const home = environ.get("HOME") orelse return error.NoHome;
     const path = try std.fs.path.join(arena, &.{ home, ".confine", "envs", name });
     return std.Io.Dir.openDirAbsolute(io, path, .{}) catch |err| switch (err) {

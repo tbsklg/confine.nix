@@ -13,7 +13,9 @@ pub const Prompt = struct {
     cwd: []const u8,
 };
 
-pub const AskFn = *const fn (prompt: Prompt, host: []const u8, can_always: bool) Answer;
+pub const Offer = enum { once, once_or_always };
+
+pub const AskFn = *const fn (prompt: Prompt, host: []const u8, offer: Offer) Answer;
 
 pub const Asker = struct {
     ask: AskFn,
@@ -21,7 +23,8 @@ pub const Asker = struct {
     allow_file: ?AllowFile = null,
 
     fn verdictFor(self: Asker, io: std.Io, host: []const u8) Verdict {
-        return switch (self.ask(self.prompt, host, self.allow_file != null)) {
+        const offer: Offer = if (self.allow_file == null) .once else .once_or_always;
+        return switch (self.ask(self.prompt, host, offer)) {
             .deny => .denied,
             .once => .once,
             .always => self.keep(io, host),
@@ -196,7 +199,7 @@ var asked: usize = 0;
 fn answering(comptime answer: Answer, allow_file: ?AllowFile) Asker {
     return .{
         .ask = struct {
-            fn ask(_: Prompt, _: []const u8, _: bool) Answer {
+            fn ask(_: Prompt, _: []const u8, _: Offer) Answer {
                 asked += 1;
                 return answer;
             }

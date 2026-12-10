@@ -9,7 +9,7 @@ const proxy = @import("proxy/server.zig");
 const Allowlist = @import("proxy/allowlist.zig");
 const secret = @import("secret.zig");
 
-const Env = @import("env/env.zig");
+const Caller = @import("caller.zig");
 const SandboxEnv = @import("env/sandbox_env.zig");
 const Manifest = @import("env/manifest.zig").Manifest;
 
@@ -18,7 +18,7 @@ const log = std.log.scoped(.confine);
 const Argv = [:null]const ?[*:0]const u8;
 const Parameters = [8:null]?[*:0]const u8;
 
-pub fn launch(init: std.process.Init, sandbox_env: SandboxEnv, user_args: []const [:0]const u8, profile: sbpl.Profile, env: Env) !u8 {
+pub fn launch(init: std.process.Init, sandbox_env: SandboxEnv, user_args: []const [:0]const u8, profile: sbpl.Profile, caller: Caller) !u8 {
     const arena = init.arena.allocator();
     const io = init.io;
     const environ = init.environ_map;
@@ -28,7 +28,7 @@ pub fn launch(init: std.process.Init, sandbox_env: SandboxEnv, user_args: []cons
     const session = std.c.getpid();
     const started = std.Io.Clock.awake.now(io);
     const tag = try std.fmt.allocPrint(arena, "confine-{d}", .{session});
-    log.info("session {d}: env {s}, preset {s}, cwd {s}", .{ session, sandbox_env.root.path, preset.name, env.cwd });
+    log.info("session {d}: env {s}, preset {s}, cwd {s}", .{ session, sandbox_env.root.path, preset.name, caller.cwd });
 
     const command = resolveCommand(arena, sandbox_env.bin, manifest.shell, user_args) catch |err| {
         log.err("command '{s}' is not a program of the env", .{user_args[0]});
@@ -36,16 +36,16 @@ pub fn launch(init: std.process.Init, sandbox_env: SandboxEnv, user_args: []cons
     };
 
     var dir_buf: [std.fs.max_name_bytes]u8 = undefined;
-    const dir_path = try broker.sessionDirPath(&dir_buf, env.home, session);
+    const dir_path = try broker.sessionDirPath(&dir_buf, caller.home, session);
     try broker.createSocketDir(io, dir_path);
     defer broker.removeSessionDir(io, dir_path) catch |err| log.warn("session cleanup failed: {t}", .{err});
 
-    const adapter_pipes = try materializeAdapters(arena, io, env.home, dir_path, manifest.adapters);
+    const adapter_pipes = try materializeAdapters(arena, io, caller.home, dir_path, manifest.adapters);
 
-    var running = try startGateway(arena, io, manifest.gateway, environ, env.home, dir_path);
+    var running = try startGateway(arena, io, manifest.gateway, environ, caller.home, dir_path);
     defer if (running) |*r| r.stop(io);
 
-    var allowlist = try buildAllowlist(arena, io, init.gpa, manifest, env);
+    var allowlist = try buildAllowlist(arena, io, init.gpa, manifest, caller);
 
     var proxy_server = try proxy.listen(io, 0);
     log.info("proxy listening on 127.0.0.1:{d}", .{proxy_server.socket.address.getPort()});
@@ -63,7 +63,7 @@ pub fn launch(init: std.process.Init, sandbox_env: SandboxEnv, user_args: []cons
     };
     const sandboxed: Sandboxed = .{
         .profile = try finalProfile(arena, profile, endpoints, tag),
-        .parameters = profileParameters(env, sock_path),
+        .parameters = profileParameters(caller, sock_path),
         .command = command,
         .envp = try sandboxEnviron(arena, environ, sandbox_env, endpoints),
     };
@@ -157,8 +157,8 @@ fn serveProxy(io: std.Io, server: *std.Io.net.Server, allowlist: *Allowlist) voi
     proxy.serve(io, server, allowlist) catch |err| log.err("proxy stopped: {t}", .{err});
 }
 
-fn buildAllowlist(arena: std.mem.Allocator, io: std.Io, gpa: std.mem.Allocator, manifest: Manifest, env: Env) !Allowlist {
-    const env_dir = try std.fs.path.join(arena, &.{ env.home, ".confine", "envs", manifest.name });
+fn buildAllowlist(arena: std.mem.Allocator, io: std.Io, gpa: std.mem.Allocator, manifest: Manifest, caller: Caller) !Allowlist {
+    const env_dir = try std.fs.path.join(arena, &.{ caller.home, ".confine", "envs", manifest.name });
     const allow_file: Allowlist.AllowFile = .{ .path = try std.fs.path.join(arena, &.{ env_dir, "network.allow" }) };
 
     var bad_line: usize = 0;
@@ -175,7 +175,7 @@ fn buildAllowlist(arena: std.mem.Allocator, io: std.Io, gpa: std.mem.Allocator, 
     if (try std.Io.File.stdin().isTty(io)) {
         allowlist.asker = .{
             .ask = askHost,
-            .prompt = .{ .env = manifest.name, .cwd = env.cwd },
+            .prompt = .{ .env = manifest.name, .cwd = caller.cwd },
             .allow_file = if (std.Io.Dir.cwd().access(io, env_dir, .{})) |_| allow_file else |_| null,
         };
     }
@@ -184,7 +184,7 @@ fn buildAllowlist(arena: std.mem.Allocator, io: std.Io, gpa: std.mem.Allocator, 
 
 const ask_timeout_seconds = 60;
 
-fn askHost(prompt: Allowlist.Prompt, host: []const u8, can_always: bool) Allowlist.Answer {
+fn askHost(prompt: Allowlist.Prompt, host: []const u8, offer: Allowlist.Offer) Allowlist.Answer {
     var header_buf: [512]u8 = undefined;
     var message_buf: [std.fs.max_path_bytes + 512]u8 = undefined;
     const header = std.fmt.bufPrint(&header_buf, "confine-{s} wants to connect to {s}", .{ prompt.env, host }) catch return .none;
@@ -195,7 +195,10 @@ fn askHost(prompt: Allowlist.Prompt, host: []const u8, can_always: bool) Allowli
         .message = message,
         .default_button = "Deny",
         .alternate_button = "Allow Once",
-        .other_button = if (can_always) "Always Allow" else null,
+        .other_button = switch (offer) {
+            .once => null,
+            .once_or_always => "Always Allow",
+        },
         .timeout_seconds = ask_timeout_seconds,
     })) {
         .default => .deny,
@@ -317,11 +320,11 @@ fn sandboxEnviron(arena: std.mem.Allocator, environ: *const std.process.Environ.
     return (try map.createPosixBlock(arena, .{})).slice;
 }
 
-fn profileParameters(env: Env, sock_path: [:0]const u8) Parameters {
+fn profileParameters(caller: Caller, sock_path: [:0]const u8) Parameters {
     return .{
-        "CWD",         env.cwd.ptr,
-        "HOME",        env.home.ptr,
-        "TMPDIR",      env.tmpdir.ptr,
+        "CWD",         caller.cwd.ptr,
+        "HOME",        caller.home.ptr,
+        "TMPDIR",      caller.tmpdir.ptr,
         "BROKER_SOCK", sock_path.ptr,
     };
 }

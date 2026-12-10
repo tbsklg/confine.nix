@@ -8,7 +8,7 @@ participant "launcher\nbin/confine-<name>" as Launcher
 participant "main" as Main
 participant "cli" as Cli
 participant "SandboxEnv" as SEnv
-participant "env" as Env
+participant "caller" as Caller
 participant "profile" as Profile
 participant "launch" as Launch
 participant "registry" as Registry
@@ -32,12 +32,12 @@ SEnv -> SEnv : parse confine.json → Manifest
 SEnv -> SEnv : no adapter binary in closure
 SEnv --> Main : SandboxEnv
 
-Main -> Env : Env.init(envMap)
-Env --> Main : Env (home, cwd, tmpdir)
-Main -> Profile : buildProfile(preset.profile, env, filesystem, closure)
+Main -> Caller : Caller.init(envMap)
+Caller --> Main : Caller (home, cwd, tmpdir)
+Main -> Profile : buildProfile(preset.profile, caller, filesystem, closure)
 Profile --> Main : sbpl.Profile (preset rules + exec/read per store path + filesystem)
 
-Main -> Launch : launch(init, sandbox_env, args, profile, env)
+Main -> Launch : launch(init, sandbox_env, args, profile, caller)
 Launch -> Gateway : start(argv, env + CONFINE_GATEWAY_PORT), wait until listening
 Launch -> Proxy : listen(127.0.0.1:0) → proxy port
 Launch -> Launch : serialize(profile + deny remote ip *:*, allow localhost:<proxy port>, localhost:<gateway port>) → SBPL text

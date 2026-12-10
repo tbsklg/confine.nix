@@ -3,11 +3,11 @@ const sbpl = @import("sbpl.zig");
 const store = @import("../env/store.zig");
 
 const FileSystem = @import("../env/manifest.zig").FileSystem;
-const Env = @import("../env/env.zig");
+const Caller = @import("../caller.zig");
 const Rule = sbpl.Rule;
 
-pub fn buildProfile(arena: std.mem.Allocator, preset: sbpl.Profile, env: Env, fs: FileSystem, store_paths: []const store.StorePath) !sbpl.Profile {
-    const fs_rules = try buildFilesystemRules(arena, env, fs);
+pub fn buildProfile(arena: std.mem.Allocator, preset: sbpl.Profile, caller: Caller, fs: FileSystem, store_paths: []const store.StorePath) !sbpl.Profile {
+    const fs_rules = try buildFilesystemRules(arena, caller, fs);
     const rules = try std.mem.concat(arena, sbpl.Rule, &.{ &base_allow, preset.rules, try storeRules(arena, store_paths), fs_rules, &base_deny });
     return .{ .rules = rules };
 }
@@ -42,7 +42,7 @@ fn resolvePath(arena: std.mem.Allocator, home: []const u8, cwd: []const u8, path
     return std.fs.path.join(arena, &.{ cwd, path });
 }
 
-fn buildFilesystemRules(arena: std.mem.Allocator, env: Env, fs: FileSystem) ![]Rule {
+fn buildFilesystemRules(arena: std.mem.Allocator, caller: Caller, fs: FileSystem) ![]Rule {
     const Entry = struct { action: sbpl.Action, op: sbpl.Operation, paths: []const []const u8 };
     const entries = [_]Entry{
         .{ .action = .allow, .op = .file_read_all, .paths = fs.allowRead },
@@ -53,7 +53,7 @@ fn buildFilesystemRules(arena: std.mem.Allocator, env: Env, fs: FileSystem) ![]R
 
     var rules: std.ArrayList(Rule) = .empty;
     for (entries) |e| for (e.paths) |p| {
-        const abs = try resolvePath(arena, env.home, env.cwd, p);
+        const abs = try resolvePath(arena, caller.home, caller.cwd, p);
         try rules.append(arena, .{ .action = e.action, .operation = e.op, .filter = .{ .subpath = .{ .literal = abs } } });
     };
     return rules.toOwnedSlice(arena);
