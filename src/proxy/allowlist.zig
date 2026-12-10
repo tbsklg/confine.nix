@@ -164,11 +164,27 @@ pub const AllowFile = struct {
     }
 
     pub fn append(self: AllowFile, io: std.Io, host: []const u8) !void {
-        var file = try std.Io.Dir.cwd().createFile(io, self.path, .{ .truncate = false, .lock = .exclusive });
+        var file = try std.Io.Dir.cwd().createFile(io, self.path, .{ .read = true, .truncate = false, .lock = .exclusive });
         defer file.close(io);
-        const end = try file.length(io);
+        var end = try file.length(io);
+        switch (try lastLine(file, io, end)) {
+            .ended => {},
+            .open => {
+                try file.writePositionalAll(io, "\n", end);
+                end += 1;
+            },
+        }
         var line_buf: [max_host_len + 1]u8 = undefined;
         try file.writePositionalAll(io, try std.fmt.bufPrint(&line_buf, "{s}\n", .{host}), end);
+    }
+
+    const LastLine = enum { ended, open };
+
+    fn lastLine(file: std.Io.File, io: std.Io, len: u64) !LastLine {
+        if (len == 0) return .ended;
+        var last: [1]u8 = undefined;
+        _ = try file.readPositionalAll(io, &last, len - 1);
+        return if (last[0] == '\n') .ended else .open;
     }
 };
 
@@ -267,6 +283,25 @@ test "always allow appends the host to the allow file" {
 
     try std.testing.expectEqual(.always, allowlist.decide(std.testing.io, "Example.org", 443));
     try std.testing.expectEqual(.always, allowlist.decide(std.testing.io, "registry.npmjs.org", 443));
+
+    var bad_line: usize = 0;
+    const allow = try allow_file.read(arena, std.testing.io, &bad_line);
+    try std.testing.expectEqual(2, allow.len);
+    try std.testing.expectEqualStrings("example.org", allow[0]);
+    try std.testing.expectEqualStrings("registry.npmjs.org", allow[1]);
+}
+
+test "always allow starts a new line after a last line without one" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const dir = try tmp.dir.realPathFileAlloc(std.testing.io, ".", arena);
+    const allow_file: AllowFile = .{ .path = try std.fs.path.join(arena, &.{ dir, "network.allow" }) };
+    try tmp.dir.writeFile(std.testing.io, .{ .sub_path = "network.allow", .data = "example.org" });
+
+    try allow_file.append(std.testing.io, "registry.npmjs.org");
 
     var bad_line: usize = 0;
     const allow = try allow_file.read(arena, std.testing.io, &bad_line);

@@ -45,19 +45,23 @@ pub fn launch(init: std.process.Init, sandbox_env: SandboxEnv, user_args: []cons
     var running = try startGateway(arena, io, manifest.gateway, environ, caller.home, dir_path);
     defer if (running) |*r| r.stop(io);
 
-    var allowlist = try buildAllowlist(arena, io, init.gpa, manifest, caller);
+    const allowlist = try arena.create(Allowlist);
+    allowlist.* = try buildAllowlist(arena, io, init.gpa, manifest, caller);
 
-    var proxy_server = try proxy.listen(io, 0);
+    const proxy_server = try arena.create(std.Io.net.Server);
+    proxy_server.* = try proxy.listen(io, 0);
     log.info("proxy listening on 127.0.0.1:{d}", .{proxy_server.socket.address.getPort()});
 
     var sock_buf: [std.fs.max_name_bytes]u8 = undefined;
     const sock_path = try std.fmt.bufPrintZ(&sock_buf, "{s}/broker.sock", .{dir_path});
-    var server = try broker.listen(io, sock_path);
-    const ticket = broker.newTicket(io);
+    const server = try arena.create(std.Io.net.Server);
+    server.* = try broker.listen(io, sock_path);
+    const ticket = try arena.create([rpc.ticket_len]u8);
+    ticket.* = broker.newTicket(io);
 
     const endpoints: Endpoints = .{
         .broker_sock = sock_path,
-        .ticket = &ticket,
+        .ticket = ticket,
         .proxy_port = proxy_server.socket.address.getPort(),
         .gateway = running,
     };
@@ -68,14 +72,15 @@ pub fn launch(init: std.process.Init, sandbox_env: SandboxEnv, user_args: []cons
         .envp = try sandboxEnviron(arena, environ, sandbox_env, endpoints),
     };
 
-    const ctx: rpc.Context = .{ .ticket = &ticket, .registry = .{ .capabilities = try registry.parseAdapters(arena, manifest.adapters, adapter_pipes, dir_path) }, .environ = environ };
+    const ctx = try arena.create(rpc.Context);
+    ctx.* = .{ .ticket = ticket, .registry = .{ .capabilities = try registry.parseAdapters(arena, manifest.adapters, adapter_pipes, dir_path) }, .environ = environ };
 
     const pid = try sandboxed.spawn();
 
-    const thread = try std.Thread.spawn(.{}, broker.serveLoop, .{ io, init.gpa, &server, &ctx });
+    const thread = try std.Thread.spawn(.{}, broker.serveLoop, .{ io, init.gpa, server, ctx });
     thread.detach();
 
-    const proxy_thread = try std.Thread.spawn(.{}, serveProxy, .{ io, &proxy_server, &allowlist });
+    const proxy_thread = try std.Thread.spawn(.{}, serveProxy, .{ io, proxy_server, allowlist });
     proxy_thread.detach();
 
     const status = waitAgent(pid) catch |err| {
