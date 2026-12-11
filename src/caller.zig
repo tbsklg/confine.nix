@@ -14,7 +14,7 @@ pub fn init(arena: std.mem.Allocator, io: std.Io, envMap: *std.process.Environ.M
 
     return .{
         .home = try macos.realPath(arena, home),
-        .cwd = try arena.dupeZ(u8, cwd),
+        .cwd = try arena.dupeSentinel(u8, cwd, 0),
         .tmpdir = try macos.realPath(arena, tmpdir),
     };
 }

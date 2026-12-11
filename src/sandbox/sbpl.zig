@@ -168,7 +168,7 @@ pub const Filter = union(enum) {
                 try writer.print("(global-name \"{s}\")", .{name});
             },
             .socket_domain => |domain| {
-                try writer.print("(socket-domain {d})", .{@intFromEnum(domain)});
+                try writer.print("(socket-domain {d})", .{@backingInt(domain)});
             },
             .target => |t| {
                 try writer.print("(target {s})", .{t});

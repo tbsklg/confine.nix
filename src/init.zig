@@ -25,7 +25,7 @@ pub fn run(arena: std.mem.Allocator, io: std.Io, environ: *std.process.Environ.M
     const home = environ.get("HOME") orelse return error.NoHome;
     const envs = try std.fs.path.join(arena, &.{ home, ".confine", "envs" });
     const path = try std.fs.path.join(arena, &.{ envs, name });
-    const shown = try std.fmt.allocPrint(arena, "~/.confine/envs/{s}", .{name});
+    const shown = try arena.print("~/.confine/envs/{s}", .{name});
 
     try std.Io.Dir.cwd().createDirPath(io, envs);
     std.Io.Dir.createDirAbsolute(io, path, .default_dir) catch |err| switch (err) {
@@ -86,7 +86,7 @@ pub fn fail(comptime format: []const u8, args: anytype) noreturn {
 
 fn configFor(arena: std.mem.Allocator, name: []const u8) ![]const u8 {
     const line = "name = \"" ++ default_name ++ "\"";
-    return std.mem.replaceOwned(u8, arena, template.config, line, try std.fmt.allocPrint(arena, "name = \"{s}\"", .{name}));
+    return std.mem.replaceOwned(u8, arena, template.config, line, try arena.print("name = \"{s}\"", .{name}));
 }
 
 test "accepts lowercase names with digits and dashes" {

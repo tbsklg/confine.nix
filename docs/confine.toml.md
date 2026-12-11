@@ -59,7 +59,7 @@ Presets, gateways and adapters are named from the catalog, `ports.catalog` from 
   Each capability has `name`, `description`, `params` and `argv`. A param has `name`, `description`, and `kind`: `string` (the default) or `choice` with `choices`. Every param is required, and its value can't start with `-`. An `argv` element is a literal or a whole `{param}`; `"--repo={repo}"` is not substituted.
 
 - `[filesystem]`: Paths the program may or may not read or write, beyond the preset's: `allowRead`, `denyRead`, `allowWrite`, `denyWrite`. A path is absolute, relative to the project, or starts with `~`.
-- `[network]`: `allow` lists the hosts the program may connect to on port 443, beyond the preset's. A leading dot also allows the subdomains: `.npmjs.org` allows `npmjs.org` and `registry.npmjs.org`. Every other host is refused.
+- `[network]`: `allow` lists the hosts the program may connect to on port 443, beyond the preset's. A leading dot also allows the subdomains: `.npmjs.org` allows `npmjs.org` and `registry.npmjs.org`. Every other host is refused. Since 0.4.0.
 
 An unknown key, name or argument fails the build and names it.
 
@@ -127,7 +127,7 @@ argv = ["issue", "view", "{id}", "--repo", "{repo}"]
 
 ## See also
 
-[confine](confine.md), [confine-client](confine-client.md), [Using confine](README.md), [confine in Nix](nix.md)
+[confine](confine.md), [confine-client](confine-client.md), [confine docs](README.md), [confine in Nix](nix.md)
 
 ## Caveats
 

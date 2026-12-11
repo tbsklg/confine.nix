@@ -364,7 +364,7 @@ test "a feed finishes when nobody reads the pipe" {
 
 test "parseText rejects text that might not fit the pipe's buffer" {
     try std.testing.expectEqualStrings("short", try parseText("short"));
-    try std.testing.expectError(error.PipeTextTooLarge, parseText(&([_]u8{'x'} ** (max_pipe_text + 1))));
+    try std.testing.expectError(error.PipeTextTooLarge, parseText(&@as([max_pipe_text + 1]u8, @splat('x'))));
 }
 
 test "withDir fills in the private dir" {

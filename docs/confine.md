@@ -20,10 +20,10 @@ confine secret set <service>
 
 `confine` manages the envs in `~/.confine/envs/`. `name` defaults to `dev`.
 
-- `init`: Create `~/.confine/envs/<name>/` from the template, build its schema and install `confine-<name>`. Refuses an env that exists; if a step fails, removes what it created.
-- `apply`: Install the env as its `confine.toml` says now. Until then, `confine-<name>` runs the env as it was installed.
-- `update`: Pull newer confine and ports into the env, install it, and print what changed. Refuses while `confine.toml` has changes that aren't applied.
-- `update --check`: Print what's newer. Changes nothing.
+- `init`: Create `~/.confine/envs/<name>/` from the template, build its schema and install `confine-<name>`. Refuses an env that exists; if a step fails, removes what it created. Since 0.2.0.
+- `apply`: Install the env as its `confine.toml` says now. Until then, `confine-<name>` runs the env as it was installed. Since 0.3.0.
+- `update`: Pull newer confine and ports into the env, install it, and print what changed. Refuses while `confine.toml` has changes that aren't applied. Since 0.3.0.
+- `update --check`: Print what's newer. Changes nothing. Since 0.3.0.
 
 `confine-<name>` is the launcher of an installed env. It starts the env's gateway, broker and proxy outside the sandbox, then runs `command` with `args` in the current directory under a Seatbelt profile. `command` is a program of the env. Without it, confine runs an interactive shell; nothing starts on its own.
 
@@ -36,7 +36,7 @@ Inside the sandbox, the program:
 - reaches an API through the gateway and your tools through the broker, with [confine-client](confine-client.md)
 - connects only through confine's proxy, only to the hosts the preset, `[network]` and `network.allow` allow, on port 443
 
-When the program asks for another host and confine was started from a terminal, a dialog asks you: Deny, Allow Once for this session, or Always Allow, which adds the host to `network.allow`. No answer in 60 seconds denies. Each host is asked about once per session. Without a terminal, confine refuses at once.
+When the program asks for another host and confine was started from a terminal, a dialog asks you: Deny, Allow Once for this session, or Always Allow, which adds the host to `network.allow`. No answer in 60 seconds denies. Each host is asked about once per session. Without a terminal, confine refuses at once. Since 0.4.0.
 
 Everything no rule allows is denied.
 
@@ -56,7 +56,7 @@ Set in the sandbox:
 
 - `~/.confine/confine.keychain-db`: confine's keychain, for gateway and adapter secrets. Create it once with `security create-keychain ~/.confine/confine.keychain-db` and `security set-keychain-settings ~/.confine/confine.keychain-db`.
 - `~/.confine/envs/<name>/`: The env's `flake.nix`, `flake.lock`, `confine.toml` and schema. Neither readable nor writable from the sandbox.
-- `~/.confine/envs/<name>/network.allow`: Hosts you allowed always, one per line, as in `[network] allow`. Read at each start; delete a line to take it back.
+- `~/.confine/envs/<name>/network.allow`: Hosts you allowed always, one per line, as in `[network] allow`. Read at each start; delete a line to take it back. Since 0.4.0.
 - `~/.confine/run/<pid>/`: The session's private directory: the broker socket and the pipes secrets travel through. Removed at exit.
 
 ## Exit status

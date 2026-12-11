@@ -14,7 +14,16 @@ $ confine-blog touch notes.txt
 - It connects only to the hosts you allow.
 - API keys and tool logins stay outside the sandbox.
 
-Apple Silicon only. Not a complete isolation boundary: see [Security limits](docs/README.md#security-limits).
+Apple Silicon only. Not a complete isolation boundary: see [Security limits](docs/security.md).
+
+## How confine works
+
+- **Everything is denied unless a rule allows it.** A preset names what one program needs; there is no mode without one.
+- **An env is a Nix build.** The program runs only what the env's closure contains, and the sandbox is built outside what it confines.
+- **Credentials stay outside.** A gateway adds an API key, a broker runs your tools with your login, and secrets travel through pipes, never the environment.
+- **The network is closed.** The program connects only through confine's proxy, only to the hosts you allow.
+- **One command per env, no questions.** `confine-<name>` is the whole interface; `confine.toml` is the only thing you edit.
+- **confine is mechanism, [confine-ports](https://github.com/tbsklg/confine-ports) is policy.** Presets, gateways and adapters live there.
 
 ## Install
 
@@ -37,6 +46,6 @@ cd ~/code/blog && confine-blog
 
 ## Documentation
 
-- [Using confine](docs/README.md)
-- [confine.toml](docs/confine.toml.md), [confine](docs/confine.md), [confine-client](docs/confine-client.md), also as `man confine`
-- [Release notes](docs/release-notes/README.md), [Architecture decisions](docs/adr/README.md), [Development](docs/development.md)
+- [confine docs](docs/README.md): setup, guides and reference
+- [Release notes](docs/release-notes/README.md)
+- [Hacking on confine](HACKING.md), [TODO](TODO.md)
