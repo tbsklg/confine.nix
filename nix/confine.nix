@@ -1,6 +1,6 @@
 { pkgs }:
 let
-  zig = pkgs.zig_0_16;
+  zig = pkgs.zig_0_17;
 
   confine = pkgs.stdenvNoCC.mkDerivation {
     pname = "confine";
@@ -10,8 +10,8 @@ let
       fileset = pkgs.lib.fileset.unions [ ../build.zig ../build.zig.zon ../src ../templates ];
     };
     nativeBuildInputs = [ zig.hook pkgs.removeReferencesTo ];
-    zigBuildFlags = [ "--sysroot" pkgs.apple-sdk.sdkroot ];
-    zigCheckFlags = [ "--sysroot" pkgs.apple-sdk.sdkroot ];
+    zigBuildFlags = [ "-Dsdk=${pkgs.apple-sdk.sdkroot}" ];
+    zigCheckFlags = [ "-Dsdk=${pkgs.apple-sdk.sdkroot}" ];
     postFixup = ''
       remove-references-to -t ${zig} $out/bin/*
     '';

@@ -154,7 +154,7 @@ fn parseArgsJson(arena: std.mem.Allocator, text: []const u8) !std.json.Value {
 
 fn call(io: std.Io, arena: std.mem.Allocator, sock: []const u8, line: []const u8) ![]const u8 {
     const conn = broker.connect(io, sock) catch |err| switch (err) {
-        error.FileNotFound, error.Unexpected => return error.BrokerNotRunning,
+        error.FileNotFound, error.ConnectionRefused => return error.BrokerNotRunning,
         else => return err,
     };
     defer conn.close(io);
@@ -356,9 +356,9 @@ test "call sends a request to the broker and returns its response" {
     const len = try tmp.dir.realPath(std.testing.io, &dir_buf);
 
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const path = try std.fmt.bufPrint(&path_buf, "{s}/broker.sock", .{dir_buf[0..len]});
+    const path = try std.mem.print(&path_buf, "{s}/broker.sock", .{dir_buf[0..len]});
 
-    const ticket = "a" ** rpc.ticket_len;
+    const ticket = &@as([rpc.ticket_len]u8, @splat('a'));
     const ctx: rpc.Context = .{ .ticket = ticket, .registry = .{ .capabilities = &.{} } };
     var server = try broker.listen(std.testing.io, path);
     defer server.deinit(std.testing.io);
@@ -394,7 +394,7 @@ test "call reports a missing socket as BrokerNotRunning" {
     const len = try tmp.dir.realPath(std.testing.io, &dir_buf);
 
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const path = try std.fmt.bufPrint(&path_buf, "{s}/broker.sock", .{dir_buf[0..len]});
+    const path = try std.mem.print(&path_buf, "{s}/broker.sock", .{dir_buf[0..len]});
 
     try std.testing.expectError(error.BrokerNotRunning, call(std.testing.io, std.testing.allocator, path, "{}"));
 }
@@ -407,7 +407,7 @@ test "call reports a socket nobody listens on as BrokerNotRunning" {
     const len = try tmp.dir.realPath(std.testing.io, &dir_buf);
 
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const path = try std.fmt.bufPrint(&path_buf, "{s}/broker.sock", .{dir_buf[0..len]});
+    const path = try std.mem.print(&path_buf, "{s}/broker.sock", .{dir_buf[0..len]});
 
     var server = try broker.listen(std.testing.io, path);
     server.deinit(std.testing.io);

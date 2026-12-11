@@ -47,7 +47,7 @@ pub fn parseAdapters(arena: std.mem.Allocator, adapters: []const Adapter, pipes:
                 if (param.kind == .choice and param.choices.len == 0) continue :next;
             }
             try capabilities.append(arena, .{
-                .name = try std.fmt.allocPrint(arena, "{s}.{s}", .{ adapter.name, config.name }),
+                .name = try arena.print("{s}.{s}", .{ adapter.name, config.name }),
                 .description = config.description,
                 .params = params,
                 .binary = adapter.binary,
@@ -62,7 +62,7 @@ pub fn parseAdapters(arena: std.mem.Allocator, adapters: []const Adapter, pipes:
 }
 
 pub fn dirFor(arena: std.mem.Allocator, session_dir: []const u8, adapter: Adapter) ![]const u8 {
-    return secret.dirFor(arena, session_dir, try std.fmt.allocPrint(arena, "adapter-{s}", .{adapter.name}));
+    return secret.dirFor(arena, session_dir, try arena.print("adapter-{s}", .{adapter.name}));
 }
 
 fn setEnvIn(arena: std.mem.Allocator, adapter: Adapter, session_dir: []const u8) ![]const std.http.Header {

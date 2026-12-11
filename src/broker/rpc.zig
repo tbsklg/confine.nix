@@ -60,7 +60,7 @@ fn dispatch(arena: std.mem.Allocator, io: std.Io, ctx: *const Context, obj: std.
     const args = try command.parseParams(arena, cap.params, given.object);
 
     return switch (command.run(arena, io, cap, args, ctx.environ) catch return error.CommandNotStarted) {
-        .success => |stdout| .{ .success = try std.fmt.allocPrint(arena, "{f}", .{std.json.fmt(stdout, .{})}) },
+        .success => |stdout| .{ .success = try arena.print("{f}", .{std.json.fmt(stdout, .{})}) },
         .failure => |stderr| .{ .failure = stderr },
     };
 }
@@ -89,21 +89,21 @@ fn hasValidTicket(obj: std.json.ObjectMap, ticket: *const [ticket_len]u8) bool {
 }
 
 fn resultResponse(arena: std.mem.Allocator, id: std.json.Value, result_json: []const u8) ![]const u8 {
-    return std.fmt.allocPrint(arena, "{{\"jsonrpc\":\"2.0\",\"id\":{f},\"result\":{s}}}", .{
+    return arena.print("{{\"jsonrpc\":\"2.0\",\"id\":{f},\"result\":{s}}}", .{
         std.json.fmt(id, .{}),
         result_json,
     });
 }
 
 fn errorResponse(arena: std.mem.Allocator, id: std.json.Value, code: i32, message: []const u8) ![]const u8 {
-    return std.fmt.allocPrint(arena, "{{\"jsonrpc\":\"2.0\",\"id\":{f},\"error\":{{\"code\":{d},\"message\":{f}}}}}", .{
+    return arena.print("{{\"jsonrpc\":\"2.0\",\"id\":{f},\"error\":{{\"code\":{d},\"message\":{f}}}}}", .{
         std.json.fmt(id, .{}),
         code,
         std.json.fmt(message, .{}),
     });
 }
 
-const test_ticket = "a" ** 64;
+const test_ticket = &@as([ticket_len]u8, @splat('a'));
 const test_ctx: Context = .{ .ticket = test_ticket, .registry = .{ .capabilities = &.{} } };
 const valid_params = "\"params\":{\"ticket\":\"" ++ test_ticket ++ "\"}";
 
@@ -204,7 +204,7 @@ test "wrong ticket is unauthenticated" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
 
-    const response = try handle(arena_state.allocator(), std.testing.io, &test_ctx, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"rpc.discover\",\"params\":{\"ticket\":\"" ++ "b" ** 64 ++ "\"}}");
+    const response = try handle(arena_state.allocator(), std.testing.io, &test_ctx, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"rpc.discover\",\"params\":{\"ticket\":\"" ++ @as([ticket_len]u8, @splat('b')) ++ "\"}}");
 
     try std.testing.expectEqualStrings(
         \\{"jsonrpc":"2.0","id":1,"error":{"code":-32001,"message":"Unauthenticated"}}

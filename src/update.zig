@@ -38,7 +38,7 @@ pub fn check(arena: std.mem.Allocator, io: std.Io, environ: *std.process.Environ
     var dir = try openEnv(arena, io, environ, name);
     defer dir.close(io);
 
-    const tmp = try std.fs.path.join(arena, &.{ environ.get("TMPDIR") orelse "/tmp", try std.fmt.allocPrint(arena, "confine-{s}.lock", .{name}) });
+    const tmp = try std.fs.path.join(arena, &.{ environ.get("TMPDIR") orelse "/tmp", try arena.print("confine-{s}.lock", .{name}) });
     defer std.Io.Dir.deleteFileAbsolute(io, tmp) catch {};
     init.nix(io, dir, &.{ "nix", "flake", "update", "--output-lock-file", tmp }) catch |err| report(name, err);
 
@@ -165,7 +165,7 @@ fn ref(arena: std.mem.Allocator, lock: std.json.Value, node: []const u8) !?[]con
     const repo = locked.get("repo") orelse return null;
     const commit = locked.get("rev") orelse return null;
     if (owner != .string or repo != .string or commit != .string) return null;
-    return try std.fmt.allocPrint(arena, "github:{s}/{s}/{s}", .{ owner.string, repo.string, commit.string });
+    return try arena.print("github:{s}/{s}/{s}", .{ owner.string, repo.string, commit.string });
 }
 
 fn printChanges(arena: std.mem.Allocator, io: std.Io, changed: []const Change) void {
@@ -181,7 +181,7 @@ fn printChanges(arena: std.mem.Allocator, io: std.Io, changed: []const Change) v
 }
 
 fn version(arena: std.mem.Allocator, io: std.Io, flake: ?[]const u8) ?[]const u8 {
-    const attr = std.fmt.allocPrint(arena, "{s}#lib.version", .{flake orelse return null}) catch return null;
+    const attr = arena.print("{s}#lib.version", .{flake orelse return null}) catch return null;
     const result = std.process.run(arena, io, .{ .argv = &.{ "nix", "eval", "--raw", attr } }) catch return null;
     if (result.term != .exited or result.term.exited != 0) return null;
     return result.stdout;

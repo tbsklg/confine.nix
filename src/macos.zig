@@ -2,7 +2,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 
 comptime {
-    if (builtin.os.tag != .macos or builtin.cpu.arch != .aarch64) {
+    if (builtin.target.os.tag != .macos or builtin.target.cpu.arch != .aarch64) {
         @compileError("confine runs on macOS on Apple Silicon only");
     }
 }
@@ -94,10 +94,10 @@ pub fn userTempDir(arena: std.mem.Allocator) ![]const u8 {
 }
 
 pub fn realPath(arena: std.mem.Allocator, path: []const u8) ![:0]const u8 {
-    const path_z = try arena.dupeZ(u8, path);
+    const path_z = try arena.dupeSentinel(u8, path, 0);
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     const resolved = std.c.realpath(path_z.ptr, &buf) orelse return error.InvalidPath;
-    return arena.dupeZ(u8, std.mem.span(resolved));
+    return arena.dupeSentinel(u8, std.mem.span(resolved), 0);
 }
 
 test "realPath resolves /tmp to /private/tmp" {

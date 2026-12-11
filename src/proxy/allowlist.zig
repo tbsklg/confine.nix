@@ -175,7 +175,7 @@ pub const AllowFile = struct {
             },
         }
         var line_buf: [max_host_len + 1]u8 = undefined;
-        try file.writePositionalAll(io, try std.fmt.bufPrint(&line_buf, "{s}\n", .{host}), end);
+        try file.writePositionalAll(io, try std.mem.print(&line_buf, "{s}\n", .{host}), end);
     }
 
     const LastLine = enum { ended, open };

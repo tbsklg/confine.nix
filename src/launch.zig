@@ -27,7 +27,7 @@ pub fn launch(init: std.process.Init, sandbox_env: SandboxEnv, user_args: []cons
 
     const session = std.c.getpid();
     const started = std.Io.Clock.awake.now(io);
-    const tag = try std.fmt.allocPrint(arena, "confine-{d}", .{session});
+    const tag = try arena.print("confine-{d}", .{session});
     log.info("session {d}: env {s}, preset {s}, cwd {s}", .{ session, sandbox_env.root.path, preset.name, caller.cwd });
 
     const command = resolveCommand(arena, sandbox_env.bin, manifest.shell, user_args) catch |err| {
@@ -53,7 +53,7 @@ pub fn launch(init: std.process.Init, sandbox_env: SandboxEnv, user_args: []cons
     log.info("proxy listening on 127.0.0.1:{d}", .{proxy_server.socket.address.getPort()});
 
     var sock_buf: [std.fs.max_name_bytes]u8 = undefined;
-    const sock_path = try std.fmt.bufPrintZ(&sock_buf, "{s}/broker.sock", .{dir_path});
+    const sock_path = try std.mem.printSentinel(&sock_buf, "{s}/broker.sock", .{dir_path}, 0);
     const server = try arena.create(std.Io.net.Server);
     server.* = try broker.listen(io, sock_path);
     const ticket = try arena.create([rpc.ticket_len]u8);
@@ -93,7 +93,7 @@ pub fn launch(init: std.process.Init, sandbox_env: SandboxEnv, user_args: []cons
 
 fn exitCode(status: u32) u8 {
     if (std.c.W.IFEXITED(status)) return std.c.W.EXITSTATUS(status);
-    if (std.c.W.IFSIGNALED(status)) return 128 +| @as(u8, @truncate(@intFromEnum(std.c.W.TERMSIG(status))));
+    if (std.c.W.IFSIGNALED(status)) return 128 +| @as(u8, @truncate(@backingInt(std.c.W.TERMSIG(status))));
     return 1;
 }
 
@@ -192,8 +192,8 @@ const ask_timeout_seconds = 60;
 fn askHost(prompt: Allowlist.Prompt, host: []const u8, offer: Allowlist.Offer) Allowlist.Answer {
     var header_buf: [512]u8 = undefined;
     var message_buf: [std.fs.max_path_bytes + 512]u8 = undefined;
-    const header = std.fmt.bufPrint(&header_buf, "confine-{s} wants to connect to {s}", .{ prompt.env, host }) catch return .none;
-    const message = std.fmt.bufPrint(&message_buf, "The program in {s} asks to connect to {s} on port 443.", .{ prompt.cwd, host }) catch return .none;
+    const header = std.mem.print(&header_buf, "confine-{s} wants to connect to {s}", .{ prompt.env, host }) catch return .none;
+    const message = std.mem.print(&message_buf, "The program in {s} asks to connect to {s} on port 443.", .{ prompt.cwd, host }) catch return .none;
 
     return switch (macos.displayAlert(.{
         .header = header,
@@ -223,10 +223,10 @@ const Endpoints = struct {
 fn finalProfile(arena: std.mem.Allocator, profile: sbpl.Profile, endpoints: Endpoints, tag: []const u8) ![:0]u8 {
     const proxy_rules = try arena.dupe(sbpl.Rule, &.{
         sbpl.Rule.deny(.network_outbound, .{ .remote_ip = "*:*" }),
-        sbpl.Rule.allow(.network_outbound, .{ .remote_tcp = try std.fmt.allocPrint(arena, "localhost:{d}", .{endpoints.proxy_port}) }),
+        sbpl.Rule.allow(.network_outbound, .{ .remote_tcp = try arena.print("localhost:{d}", .{endpoints.proxy_port}) }),
     });
     const gateway_rules: []const sbpl.Rule = if (endpoints.gateway) |r| try arena.dupe(sbpl.Rule, &.{
-        sbpl.Rule.allow(.network_outbound, .{ .remote_tcp = try std.fmt.allocPrint(arena, "localhost:{d}", .{r.port}) }),
+        sbpl.Rule.allow(.network_outbound, .{ .remote_tcp = try arena.print("localhost:{d}", .{r.port}) }),
     }) else &.{};
 
     const final: sbpl.Profile = .{
@@ -237,7 +237,7 @@ fn finalProfile(arena: std.mem.Allocator, profile: sbpl.Profile, endpoints: Endp
     var aw = std.Io.Writer.Allocating.init(arena);
     try final.write(&aw.writer);
 
-    return arena.dupeZ(u8, aw.written());
+    return arena.dupeSentinel(u8, aw.written(), 0);
 }
 
 test "finalProfile lets the program reach the proxy and the gateway, and nothing else over IP" {
@@ -246,7 +246,7 @@ test "finalProfile lets the program reach the proxy and the gateway, and nothing
 
     const preset: sbpl.Profile = .{ .rules = &.{sbpl.Rule.allow(.network_outbound, .{ .remote_tcp = "*:443" })} };
     const running: gateway.Running = .{ .name = "anthropic", .port = 4712, .url = "http://127.0.0.1:4712", .child = undefined };
-    const endpoints: Endpoints = .{ .broker_sock = "/tmp/broker.sock", .ticket = "a" ** rpc.ticket_len, .proxy_port = 4711, .gateway = running };
+    const endpoints: Endpoints = .{ .broker_sock = "/tmp/broker.sock", .ticket = &@as([rpc.ticket_len]u8, @splat('a')), .proxy_port = 4711, .gateway = running };
     const written = try finalProfile(arena_state.allocator(), preset, endpoints, "confine-1");
 
     const preset_allow = std.mem.indexOf(u8, written, "(allow network-outbound (remote tcp \"*:443\"))").?;
@@ -318,7 +318,7 @@ fn sandboxEnviron(arena: std.mem.Allocator, environ: *const std.process.Environ.
     try map.put("SHELL", sandbox_env.manifest.shell);
     try map.put("BROKER_SOCK", endpoints.broker_sock);
     try map.put("BROKER_TICKET", endpoints.ticket);
-    const proxy_url = try std.fmt.allocPrint(arena, "http://127.0.0.1:{d}", .{endpoints.proxy_port});
+    const proxy_url = try arena.print("http://127.0.0.1:{d}", .{endpoints.proxy_port});
     for ([_][]const u8{ "HTTPS_PROXY", "https_proxy" }) |name| try map.put(name, proxy_url);
     for ([_][]const u8{ "NO_PROXY", "no_proxy" }) |name| try map.put(name, gateway_hosts);
     if (endpoints.gateway) |r| for (try gateway.environFor(arena, preset.gatewayEnv, r)) |entry| try map.put(entry.name, entry.value);

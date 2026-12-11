@@ -155,7 +155,7 @@ fn reply(w: *std.Io.Writer, status: std.http.Status) void {
     const written = if (status == .ok)
         w.writeAll("HTTP/1.1 200 Connection Established\r\n\r\n")
     else
-        w.print("HTTP/1.1 {d} {s}\r\nconnection: close\r\ncontent-length: 0\r\n\r\n", .{ @intFromEnum(status), status.phrase() orelse "" });
+        w.print("HTTP/1.1 {d} {s}\r\nconnection: close\r\ncontent-length: 0\r\n\r\n", .{ @backingInt(status), status.phrase() orelse "" });
     written catch return;
     w.flush() catch {};
 }
@@ -239,5 +239,5 @@ test "parseTarget refuses an empty or malformed host" {
     try std.testing.expectError(error.InvalidHost, parseTarget("[::1:443"));
     try std.testing.expectError(error.InvalidHost, parseTarget("::1:443"));
     try std.testing.expectError(error.InvalidHost, parseTarget("[::1]"));
-    try std.testing.expectError(error.InvalidHost, parseTarget("a" ** 256 ++ ":443"));
+    try std.testing.expectError(error.InvalidHost, parseTarget(&@as([256]u8, @splat('a')) ++ ":443"));
 }

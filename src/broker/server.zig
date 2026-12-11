@@ -10,8 +10,7 @@ pub fn listen(io: std.Io, path: []const u8) !std.Io.net.Server {
         stream.close(io);
         return error.AddressInUse;
     } else |err| switch (err) {
-        // in zig 0.17 there is an explicit error.ConnectionRefused
-        error.Unexpected => try std.Io.Dir.deleteFileAbsolute(io, path),
+        error.ConnectionRefused => try std.Io.Dir.deleteFileAbsolute(io, path),
         error.FileNotFound => {},
         else => return err,
     }
@@ -81,10 +80,10 @@ pub fn serveLoop(io: std.Io, gpa: std.mem.Allocator, server: *std.Io.net.Server,
 }
 
 pub fn sessionDirPath(buf: []u8, home: []const u8, pid: i32) ![]u8 {
-    return std.fmt.bufPrint(buf, "{s}/.confine/run/{d}", .{ home, pid });
+    return std.mem.print(buf, "{s}/.confine/run/{d}", .{ home, pid });
 }
 
-const test_ticket = "a" ** rpc.ticket_len;
+const test_ticket = &@as([rpc.ticket_len]u8, @splat('a'));
 const test_ctx: rpc.Context = .{ .ticket = test_ticket, .registry = .{ .capabilities = &.{} } };
 test "broker receives `ping` from client" {
     var tmp = std.testing.tmpDir(.{});
@@ -94,7 +93,7 @@ test "broker receives `ping` from client" {
     const len = try tmp.dir.realPath(std.testing.io, &dir_buf);
 
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const path = try std.fmt.bufPrint(&path_buf, "{s}/broker.sock", .{dir_buf[0..len]});
+    const path = try std.mem.print(&path_buf, "{s}/broker.sock", .{dir_buf[0..len]});
 
     var server = try listen(std.testing.io, path);
     defer server.deinit(std.testing.io);
@@ -125,7 +124,7 @@ test "listen creates socket file" {
     const len = try tmp.dir.realPath(std.testing.io, &dir_buf);
 
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const path = try std.fmt.bufPrint(&path_buf, "{s}/broker.sock", .{dir_buf[0..len]});
+    const path = try std.mem.print(&path_buf, "{s}/broker.sock", .{dir_buf[0..len]});
 
     var server = try listen(std.testing.io, path);
     defer server.deinit(std.testing.io);
@@ -143,7 +142,7 @@ test "listen on existing file returns AddressInUse" {
     const len = try tmp.dir.realPath(std.testing.io, &dir_buf);
 
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const path = try std.fmt.bufPrint(&path_buf, "{s}/broker.sock", .{dir_buf[0..len]});
+    const path = try std.mem.print(&path_buf, "{s}/broker.sock", .{dir_buf[0..len]});
 
     var server = try listen(std.testing.io, path);
     defer server.deinit(std.testing.io);
@@ -161,7 +160,7 @@ test "child pings parent over socket" {
     const len = try tmp.dir.realPath(std.testing.io, &dir_buf);
 
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const path = try std.fmt.bufPrint(&path_buf, "{s}/broker.sock", .{dir_buf[0..len]});
+    const path = try std.mem.print(&path_buf, "{s}/broker.sock", .{dir_buf[0..len]});
 
     var server = try listen(std.testing.io, path);
     defer server.deinit(std.testing.io);
@@ -203,7 +202,7 @@ test "listen replaces an existing socket file" {
     const len = try tmp.dir.realPath(std.testing.io, &dir_buf);
 
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const path = try std.fmt.bufPrint(&path_buf, "{s}/broker.sock", .{dir_buf[0..len]});
+    const path = try std.mem.print(&path_buf, "{s}/broker.sock", .{dir_buf[0..len]});
 
     var server = try listen(std.testing.io, path);
     server.deinit(std.testing.io);
@@ -220,7 +219,7 @@ test "socket file is only accessible by the owner `0600`" {
     const len = try tmp.dir.realPath(std.testing.io, &dir_buf);
 
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const path = try std.fmt.bufPrint(&path_buf, "{s}/broker.sock", .{dir_buf[0..len]});
+    const path = try std.mem.print(&path_buf, "{s}/broker.sock", .{dir_buf[0..len]});
 
     var server = try listen(std.testing.io, path);
     defer server.deinit(std.testing.io);
@@ -239,7 +238,7 @@ test "socket directory is created with `0700`" {
     const len = try tmp.dir.realPath(std.testing.io, &dir_buf);
 
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const path = try std.fmt.bufPrint(&path_buf, "{s}/run", .{dir_buf[0..len]});
+    const path = try std.mem.print(&path_buf, "{s}/run", .{dir_buf[0..len]});
 
     try createSocketDir(std.testing.io, path);
 
@@ -257,7 +256,7 @@ test "line longer than max_line is rejected" {
     const len = try tmp.dir.realPath(std.testing.io, &dir_buf);
 
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const path = try std.fmt.bufPrint(&path_buf, "{s}/broker.sock", .{dir_buf[0..len]});
+    const path = try std.mem.print(&path_buf, "{s}/broker.sock", .{dir_buf[0..len]});
 
     var server = try listen(std.testing.io, path);
     defer server.deinit(std.testing.io);
@@ -300,7 +299,7 @@ test "socket dir creates missing parent dirs" {
     const len = try tmp.dir.realPath(std.testing.io, &dir_buf);
 
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const path = try std.fmt.bufPrint(&path_buf, "{s}/.confine/run/4242", .{dir_buf[0..len]});
+    const path = try std.mem.print(&path_buf, "{s}/.confine/run/4242", .{dir_buf[0..len]});
 
     try createSocketDir(std.testing.io, path);
 
@@ -317,7 +316,7 @@ test "serve answers rpc.discover" {
     const len = try tmp.dir.realPath(std.testing.io, &dir_buf);
 
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const path = try std.fmt.bufPrint(&path_buf, "{s}/broker.sock", .{dir_buf[0..len]});
+    const path = try std.mem.print(&path_buf, "{s}/broker.sock", .{dir_buf[0..len]});
 
     var server = try listen(std.testing.io, path);
     defer server.deinit(std.testing.io);
@@ -356,7 +355,7 @@ test "serve ignores a client that sends nothing" {
     const len = try tmp.dir.realPath(std.testing.io, &dir_buf);
 
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const path = try std.fmt.bufPrint(&path_buf, "{s}/broker.sock", .{dir_buf[0..len]});
+    const path = try std.mem.print(&path_buf, "{s}/broker.sock", .{dir_buf[0..len]});
 
     var server = try listen(std.testing.io, path);
     defer server.deinit(std.testing.io);
@@ -384,11 +383,11 @@ test "removeSessionDir deletes the socket, the private dirs and the session dir"
     const len = try tmp.dir.realPath(std.testing.io, &dir_buf);
 
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const dir_path = try std.fmt.bufPrint(&path_buf, "{s}/run", .{dir_buf[0..len]});
+    const dir_path = try std.mem.print(&path_buf, "{s}/run", .{dir_buf[0..len]});
     try createSocketDir(std.testing.io, dir_path);
 
     var sock_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const sock_path = try std.fmt.bufPrint(&sock_buf, "{s}/broker.sock", .{dir_path});
+    const sock_path = try std.mem.print(&sock_buf, "{s}/broker.sock", .{dir_path});
     var server = try listen(std.testing.io, sock_path);
     server.deinit(std.testing.io);
     try tmp.dir.createDir(std.testing.io, "run/gateway", .fromMode(0o700));

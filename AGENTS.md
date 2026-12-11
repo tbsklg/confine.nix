@@ -5,7 +5,7 @@ confine runs a command-line program under a macOS Seatbelt sandbox, built with N
 ## Build and test
 
 ```sh
-nix develop -c zig build test   # Zig 0.16, from the dev shell
+nix develop -c zig build test   # Zig 0.17, from the dev shell
 nix flake check                 # the same tests and the Nix checks, built by Nix
 ```
 

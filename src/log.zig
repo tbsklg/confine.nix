@@ -31,7 +31,7 @@ pub fn logFn(
     if (!os_log_type_enabled(log, kind)) return;
 
     var buf: [4096]u8 = undefined;
-    const message = std.fmt.bufPrintZ(&buf, format, args) catch truncated: {
+    const message = std.mem.printSentinel(&buf, format, args, 0) catch truncated: {
         buf[buf.len - 1] = 0;
         break :truncated buf[0 .. buf.len - 1 :0];
     };

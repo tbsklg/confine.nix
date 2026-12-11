@@ -36,7 +36,7 @@ pub fn start(arena: std.mem.Allocator, io: std.Io, gateway: Gateway, environ: *c
     defer feed.finish();
 
     const port = try freePort(io);
-    const port_text = try std.fmt.allocPrint(arena, "{d}", .{port});
+    const port_text = try arena.print("{d}", .{port});
 
     var child_environ = std.process.Environ.Map.init(arena);
     for (inherited_env) |name| {
@@ -59,7 +59,7 @@ pub fn start(arena: std.mem.Allocator, io: std.Io, gateway: Gateway, environ: *c
     return .{
         .name = gateway.name,
         .port = port,
-        .url = try std.fmt.allocPrint(arena, "http://127.0.0.1:{d}", .{port}),
+        .url = try arena.print("http://127.0.0.1:{d}", .{port}),
         .child = child,
     };
 }

@@ -20,6 +20,7 @@ pub fn build(b: *std.Build) void {
     // of this build script using `b.option()`. All defined flags (including
     // target and optimize options) will be listed when running `zig build --help`
     // in this directory.
+    const sdk = b.option([]const u8, "sdk", "macOS SDK root, for os/log.h and CoreFoundation (default: $SDKROOT)") orelse sdkFromEnv(b);
 
     const template = b.createModule(.{ .root_source_file = b.path("templates/template.zig") });
 
@@ -32,7 +33,7 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
         }),
     });
-    addOsLog(b, exe.root_module);
+    addOsLog(b, sdk, exe.root_module);
     exe.root_module.addImport("template", template);
 
     // This declares intent for the executable to be installed into the
@@ -74,9 +75,7 @@ pub fn build(b: *std.Build) void {
 
     // This allows the user to pass arguments to the application in the build
     // command itself, like this: `zig build run -- arg1 arg2 etc`
-    if (b.args) |args| {
-        run_cmd.addArgs(args);
-    }
+    run_cmd.addPassthruArgs();
 
     const test_step = b.step("test", "Run tests");
 
@@ -89,7 +88,7 @@ pub fn build(b: *std.Build) void {
         }),
     });
     tests.root_module.addImport("template", template);
-    linkCoreFoundation(b, tests.root_module);
+    linkCoreFoundation(b, sdk, tests.root_module);
     test_step.dependOn(&b.addRunArtifact(tests).step);
 
     // Just like flags, top level steps are also listed in the `--help` menu.
@@ -114,19 +113,24 @@ pub fn build(b: *std.Build) void {
             .link_libc = true,
         }),
     });
-    addOsLog(b, exe_check.root_module);
+    addOsLog(b, sdk, exe_check.root_module);
     exe_check.root_module.addImport("template", template);
     const check = b.step("check", "Check if confine compiles");
     check.dependOn(&exe_check.step);
 }
 
-fn addOsLog(b: *std.Build, module: *std.Build.Module) void {
-    if (b.sysroot) |sdk| module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/include" }) });
-    module.addCSourceFile(.{ .file = b.path("src/os_log.c") });
-    linkCoreFoundation(b, module);
+fn sdkFromEnv(b: *std.Build) ?[]const u8 {
+    b.graph.poisonCache();
+    return b.graph.environ_map.get("SDKROOT");
 }
 
-fn linkCoreFoundation(b: *std.Build, module: *std.Build.Module) void {
-    if (b.sysroot orelse b.graph.environ_map.get("SDKROOT")) |sdk| module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ sdk, "System/Library/Frameworks" }) });
+fn addOsLog(b: *std.Build, sdk: ?[]const u8, module: *std.Build.Module) void {
+    if (sdk) |root| module.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ root, "usr/include" }) });
+    module.addCSourceFile(.{ .file = b.path("src/os_log.c") });
+    linkCoreFoundation(b, sdk, module);
+}
+
+fn linkCoreFoundation(b: *std.Build, sdk: ?[]const u8, module: *std.Build.Module) void {
+    if (sdk) |root| module.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ root, "System/Library/Frameworks" }) });
     module.linkFramework("CoreFoundation", .{});
 }
