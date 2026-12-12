@@ -7,6 +7,7 @@ pub const Command = union(enum) {
     init: []const u8,
     update: Update,
     apply: []const u8,
+    edit: []const u8,
 };
 
 pub const Update = struct {
@@ -49,6 +50,10 @@ pub fn parseArgs(args: []const [:0]const u8) !Command {
         if (args.len > 3) return error.TooManyArgs;
         return .{ .apply = if (args.len == 3) args[2] else @import("init.zig").default_name };
     }
+    if (std.mem.eql(u8, args[1], "edit")) {
+        if (args.len > 3) return error.TooManyArgs;
+        return .{ .edit = if (args.len == 3) args[2] else @import("init.zig").default_name };
+    }
     if (std.mem.eql(u8, args[1], "config")) {
         if (args.len != 4 or !std.mem.eql(u8, args[2], "--env")) return error.NoEnv;
         return .{ .config = args[3] };
@@ -63,6 +68,7 @@ pub fn parseArgs(args: []const [:0]const u8) !Command {
 
 pub const usage =
     \\usage: confine init [name]            create ~/.confine/envs/<name> and install confine-<name>
+    \\       confine edit [name]            open the env's confine.toml in $EDITOR
     \\       confine apply [name]           install the env as its confine.toml says now
     \\       confine update [name]          pull newer confine and ports into the env and upgrade it
     \\       confine update --check [name]  list what's newer, change nothing
